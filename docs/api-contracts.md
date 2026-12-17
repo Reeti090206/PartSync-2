@@ -84,18 +84,42 @@
 
 ## 4. Organizations & Admin Verification Module (Dev 1)
 
+### `POST /api/v1/organizations`
+- **Purpose:** Register a new `factory`, `supplier`, or `repair_shop` organization (`verification_status` starts as `PENDING`). Publicly callable before user login is enabled.
+- **Auth:** Public (`admin` type is rejected).
+- **Request:**
+  ```json
+  {
+    "name": "Factory Alpha",
+    "org_type": "factory",
+    "address": "Sector 4, MIHAN SEZ",
+    "city": "Nagpur",
+    "state": "Maharashtra",
+    "country": "India",
+    "postal_code": "441108",
+    "latitude": 21.0583,
+    "longitude": 79.0485,
+    "contact_email": "ops@factoryalpha.example",
+    "contact_phone": "+91-712-1111111",
+    "is_synthetic": true
+  }
+  ```
+- **Response (`201 Created`):** `OrganizationDetail`
+- **Errors:** `409 Conflict` (`ORGANIZATION_EXISTS`), `422 Unprocessable Entity`.
+
 ### `GET /api/v1/organizations`
 - **Purpose:** List organizations (filterable by `org_type`, `verification_status`, `city`).
-- **Auth:** Authenticated (`NETWORK_ADMIN` sees all; others see `VERIFIED` orgs + their own).
-- **Response (`200 OK`):** Paginated list of `OrganizationSummary`.
+- **Auth:** `NETWORK_ADMIN` sees all orgs (`OrganizationDetail`); other callers see `VERIFIED` orgs + their own org (`OrganizationPublic`).
+- **Response (`200 OK`):** Paginated list of `OrganizationPublic` (or `OrganizationDetail` for `NETWORK_ADMIN`).
+- **Errors:** `403 Forbidden` (`INSUFFICIENT_PERMISSIONS` if non-admin filters non-verified statuses).
 
 ### `GET /api/v1/organizations/{org_id}`
-- **Purpose:** Get organization details.
-- **Auth:** Authenticated.
-- **Response (`200 OK`):** `OrganizationDetail`
-- **Errors:** `404 Not Found`.
+- **Purpose:** Get organization details. Owning org members and `NETWORK_ADMIN` receive private `OrganizationDetail` (`address`, `contact_email`, `contact_phone`); other callers receive `OrganizationPublic` only if `VERIFIED`.
+- **Auth:** Public for `VERIFIED` (`OrganizationPublic`); owner/`NETWORK_ADMIN` for private `OrganizationDetail`.
+- **Response (`200 OK`):** `OrganizationDetail` or `OrganizationPublic`
+- **Errors:** `403 Forbidden` (`ORGANIZATION_NOT_VISIBLE`), `404 Not Found` (`ORGANIZATION_NOT_FOUND`).
 
-### `PATCH /api/v1/organizations/me`
+### `PATCH /api/v1/organizations/me` and `PATCH /api/v1/organizations/{org_id}`
 - **Purpose:** Update own organization's address, coordinates, or contact info.
 - **Auth:** `ORG_ADMIN`.
 - **Request:** Partial `OrganizationDetail` fields (`address`, `latitude`, `longitude`, `contact_phone`, etc.).

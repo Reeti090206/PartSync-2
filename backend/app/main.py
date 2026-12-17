@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.db.session import check_database_health
+from app.modules.organizations.router import router as organizations_router
 
 
 def create_app() -> FastAPI:
@@ -51,6 +52,8 @@ def create_app() -> FastAPI:
                 "postgis": postgis_enabled,
             },
         )
+
+    application.include_router(organizations_router)
 
     return application
 
