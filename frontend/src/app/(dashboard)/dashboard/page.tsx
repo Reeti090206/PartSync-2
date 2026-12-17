@@ -1,7 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import * as React from "react";
+import Link from "next/link";
+import {
+  Building2,
+  CheckCircle2,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+} from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,126 +19,276 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { fetchBackendHealth } from "@/lib/api-client";
-import type { HealthResponse } from "@/types/api";
+import { AlertBanner, ErrorState } from "@/components/ui/states";
+import { api, ApiError } from "@/lib/api";
+import {
+  formatOrgType,
+  formatUserRole,
+  getVerificationBadgeVariant,
+} from "@/lib/auth";
+import type { HealthResponse, OrgType } from "@/types/api";
+
+function getRoleSummary(orgType: OrgType | undefined, isNetworkAdmin: boolean) {
+  if (isNetworkAdmin || orgType === "ADMIN") {
+    return {
+      heading: "Network Administrator Console",
+      summary:
+        "Review newly registered factories, suppliers, and repair shops, manage verification statuses, and inspect audit logs.",
+      capabilities: [
+        "Verify, reject, or suspend organization registrations",
+        "Inspect organization verification audit logs",
+        "Monitor network-wide service connectivity",
+      ],
+    };
+  }
+
+  switch (orgType) {
+    case "FACTORY":
+      return {
+        heading: "Factory Workspace",
+        summary:
+          "Prepare your plant profile for cross-organization spare-part discovery, compatibility checks, and urgent procurement.",
+        capabilities: [
+          "Manage facility profile and geospatial coordinates",
+          "Upcoming: Search nearby verified spare-parts inventory",
+          "Upcoming: Submit procurement requests & reserve supplier stock",
+        ],
+      };
+    case "SUPPLIER":
+      return {
+        heading: "Supplier / Dealer Workspace",
+        summary:
+          "Maintain verified dealer details so nearby factories can discover and reserve your available stock.",
+        capabilities: [
+          "Manage warehouse address, contact details, and coordinates",
+          "Upcoming: Import Excel/CSV spare-parts catalogs",
+          "Upcoming: Respond to factory procurement requests with offers",
+        ],
+      };
+    case "REPAIR_SHOP":
+      return {
+        heading: "Repair Shop Workspace",
+        summary:
+          "Expose tested and refurbished industrial components to nearby factories once verified.",
+        capabilities: [
+          "Maintain workshop profile and coordinates",
+          "Upcoming: List refurbished and used-tested spare parts",
+          "Upcoming: Submit offers on compatible factory part requests",
+        ],
+      };
+    default:
+      return {
+        heading: "Organization Workspace",
+        summary: "Manage your PartSync account and organization details.",
+        capabilities: ["View organization profile and verification status"],
+      };
+  }
+}
 
 export default function DashboardPage() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const { user } = useAuth();
+  const [health, setHealth] = React.useState<HealthResponse | null>(null);
+  const [healthError, setHealthError] = React.useState<string | null>(null);
+  const [healthLoading, setHealthLoading] = React.useState(true);
 
-  const checkHealth = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const checkHealth = React.useCallback(async () => {
+    setHealthLoading(true);
+    setHealthError(null);
     try {
-      const data = await fetchBackendHealth();
+      const data = await api.health.check();
       setHealth(data);
     } catch (err) {
       setHealth(null);
-      setError(err instanceof Error ? err.message : "Failed to reach backend API");
+      setHealthError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to reach backend health endpoint."
+      );
     } finally {
-      setLoading(false);
+      setHealthLoading(false);
     }
   }, []);
 
-  useEffect(() => {
+  React.useEffect(() => {
     void checkHealth();
   }, [checkHealth]);
 
+  const org = user?.organization;
+  const isNetworkAdmin = user?.role === "NETWORK_ADMIN";
+  const roleInfo = getRoleSummary(org?.org_type, isNetworkAdmin);
+
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          System Status & Foundation
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Verify independent connectivity between the Next.js frontend, FastAPI
-          backend, and PostgreSQL + PostGIS database.
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            {roleInfo.heading}
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Signed in as <span className="font-medium text-slate-900">{user?.full_name}</span>{" "}
+            ({formatUserRole(user?.role)})
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link href="/organization">
+            <Button variant="outline" size="sm">
+              <Building2 className="h-4 w-4" />
+              Organization Profile
+            </Button>
+          </Link>
+          {isNetworkAdmin ? (
+            <Link href="/admin">
+              <Button size="sm">
+                <ShieldCheck className="h-4 w-4" />
+                Open Admin Console
+              </Button>
+            </Link>
+          ) : null}
+        </div>
       </div>
+
+      {org?.is_synthetic ? (
+        <AlertBanner variant="info">
+          Demo Mode: Viewing synthetic organization and profile data.
+        </AlertBanner>
+      ) : null}
+
+      {org && org.verification_status === "PENDING" ? (
+        <AlertBanner variant="warning" title="Verification pending">
+          Your organization (<strong>{org.name}</strong>) is currently{" "}
+          <strong>PENDING</strong> review. A Network Administrator must verify
+          your organization before inventory listing and procurement operations are
+          enabled.
+        </AlertBanner>
+      ) : null}
+
+      {org &&
+      (org.verification_status === "REJECTED" ||
+        org.verification_status === "SUSPENDED") ? (
+        <AlertBanner
+          variant="error"
+          title={`Organization ${org.verification_status.toLowerCase()}`}
+        >
+          Your organization status is{" "}
+          <strong>{org.verification_status}</strong>. Please contact a Network
+          Administrator for assistance.
+        </AlertBanner>
+      ) : null}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Frontend Shell</CardDescription>
-            <CardTitle className="text-lg">Next.js + Tailwind + shadcn/ui</CardTitle>
+          <CardHeader className="pb-3">
+            <CardDescription className="flex items-center gap-1.5">
+              <Building2 className="h-3.5 w-3.5 text-slate-500" />
+              Organization
+            </CardDescription>
+            <CardTitle className="text-base truncate">
+              {org?.name ?? "Organization"}
+            </CardTitle>
           </CardHeader>
-          <CardContent>
-            <Badge variant="success">Running</Badge>
+          <CardContent className="space-y-2 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="info">{formatOrgType(org?.org_type)}</Badge>
+              <Badge variant={getVerificationBadgeVariant(org?.verification_status)}>
+                {org?.verification_status ?? "UNKNOWN"}
+              </Badge>
+            </div>
+            {org ? (
+              <p className="text-slate-500">
+                {org.city}, {org.state}, {org.country}
+              </p>
+            ) : null}
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Backend API</CardDescription>
-            <CardTitle className="text-lg">FastAPI Modular Monolith</CardTitle>
+          <CardHeader className="pb-3">
+            <CardDescription className="flex items-center gap-1.5">
+              <UserCheck className="h-3.5 w-3.5 text-slate-500" />
+              Account Session
+            </CardDescription>
+            <CardTitle className="text-base truncate">{user?.email}</CardTitle>
           </CardHeader>
-          <CardContent>
-            {loading ? (
-              <Badge variant="outline">Checking...</Badge>
-            ) : health?.status === "ok" ? (
-              <Badge variant="success">Connected</Badge>
-            ) : (
-              <Badge variant="destructive">Unreachable</Badge>
-            )}
+          <CardContent className="space-y-2 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="outline">{formatUserRole(user?.role)}</Badge>
+              <Badge variant={user?.is_active ? "success" : "destructive"}>
+                {user?.is_active ? "Active" : "Inactive"}
+              </Badge>
+            </div>
+            <p className="text-slate-500">
+              JWT session authenticated via{" "}
+              <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">
+                /auth/me
+              </code>
+            </p>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Database Engine</CardDescription>
-            <CardTitle className="text-lg">PostgreSQL + PostGIS</CardTitle>
+          <CardHeader className="pb-3">
+            <CardDescription>API & Database Connectivity</CardDescription>
+            <CardTitle className="text-base">FastAPI + PostgreSQL</CardTitle>
           </CardHeader>
-          <CardContent className="flex items-center gap-2">
-            {loading ? (
-              <Badge variant="outline">Checking...</Badge>
-            ) : health?.database === "connected" ? (
-              <>
-                <Badge variant="success">Connected</Badge>
-                <Badge variant={health.postgis ? "success" : "warning"}>
-                  {health.postgis ? "PostGIS Enabled" : "PostGIS Missing"}
-                </Badge>
-              </>
-            ) : (
-              <Badge variant="destructive">Disconnected</Badge>
-            )}
+          <CardContent className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {healthLoading ? (
+                <Badge variant="outline">Checking...</Badge>
+              ) : health?.status === "ok" ? (
+                <>
+                  <Badge variant="success">API Connected</Badge>
+                  <Badge variant={health.postgis ? "success" : "warning"}>
+                    {health.postgis ? "PostGIS Enabled" : "PostGIS Missing"}
+                  </Badge>
+                </>
+              ) : (
+                <Badge variant="destructive">Unreachable</Badge>
+              )}
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void checkHealth()}
+              disabled={healthLoading}
+              className="mt-1"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${healthLoading ? "animate-spin" : ""}`}
+              />
+              Re-check Health
+            </Button>
           </CardContent>
         </Card>
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>Backend Health Endpoint Verification</CardTitle>
-            <CardDescription className="mt-1">
-              Live response from{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-                GET /api/v1/health
-              </code>
-            </CardDescription>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void checkHealth()}
-            disabled={loading}
-          >
-            <RefreshCw className={`mr-2 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Re-check
-          </Button>
+        <CardHeader>
+          <CardTitle>Role Capabilities & Workspace Status</CardTitle>
+          <CardDescription>{roleInfo.summary}</CardDescription>
         </CardHeader>
         <CardContent>
-          {error ? (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              {error}
-            </div>
-          ) : (
-            <pre className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs text-slate-800 overflow-x-auto">
-              {JSON.stringify(health, null, 2)}
-            </pre>
-          )}
+          <ul className="space-y-2">
+            {roleInfo.capabilities.map((cap) => (
+              <li
+                key={cap}
+                className="flex items-start gap-2.5 text-sm text-slate-700"
+              >
+                <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                <span>{cap}</span>
+              </li>
+            ))}
+          </ul>
         </CardContent>
       </Card>
+
+      {healthError ? (
+        <ErrorState
+          title="Backend health check failed"
+          message={healthError}
+          onRetry={() => void checkHealth()}
+        />
+      ) : null}
     </div>
   );
 }
