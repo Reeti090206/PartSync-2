@@ -2,7 +2,7 @@
 
 from app.db.base import Base
 from app.modules.auth.models import User
-from app.modules.imports.models import InventoryImport
+from app.modules.imports.models import InventoryImport, InventoryImportRow
 from app.modules.inventory.models import Inventory
 from app.modules.normalization.models import Part, PartAlias
 from app.modules.organizations.models import Organization, VerificationLog
@@ -23,6 +23,7 @@ __all__ = [
     "PartAlias",
     "Inventory",
     "InventoryImport",
+    "InventoryImportRow",
     "PartRequest",
     "SupplierOffer",
     "Reservation",

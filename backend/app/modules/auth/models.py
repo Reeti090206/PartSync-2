@@ -39,7 +39,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     organization: Mapped["Organization"] = relationship(back_populates="users")
-    uploaded_imports: Mapped[List["InventoryImport"]] = relationship(back_populates="uploader")
+    uploaded_imports: Mapped[List["InventoryImport"]] = relationship(
+        foreign_keys="InventoryImport.uploaded_by", back_populates="uploader"
+    )
     created_requests: Mapped[List["PartRequest"]] = relationship(back_populates="creator")
     submitted_offers: Mapped[List["SupplierOffer"]] = relationship(back_populates="submitter")
     transactions: Mapped[List["Transaction"]] = relationship(back_populates="actor_user")

@@ -17,6 +17,8 @@ from app.db.enums import (
 from app.db.models import (
     Base,
     Inventory,
+    InventoryImport,
+    InventoryImportRow,
     Organization,
     Part,
     PartAlias,
@@ -33,6 +35,7 @@ EXPECTED_TABLES = {
     "part_aliases",
     "inventory",
     "inventory_imports",
+    "inventory_import_rows",
     "part_requests",
     "supplier_offers",
     "reservations",
@@ -168,3 +171,21 @@ def test_model_instantiation_and_relationships() -> None:
     assert alias.part.canonical_part_number == "6205-2RS"
     assert reservation.offer is offer
     assert user.organization is org
+
+    imp = InventoryImport(
+        id=uuid4(),
+        organization=org,
+        uploader=user,
+        file_name="supplier_stock.csv",
+        file_type="CSV",
+        file_size_bytes=128,
+        total_rows=1,
+    )
+    row = InventoryImportRow(
+        import_job=imp,
+        organization_id=org.id,
+        row_number=1,
+        raw_data={"Part Number": "6205-2RS", "Qty": "5"},
+    )
+    assert row.import_job is imp
+    assert row.organization_id == org.id
