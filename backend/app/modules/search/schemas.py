@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.enums import InventoryVerificationStatus, PartCondition
+from app.modules.compatibility.schemas import CompatibilityClassification
 from app.modules.organizations.schemas import OrganizationPublic
 
 
@@ -120,6 +121,87 @@ class TextMatchSignal(BaseModel):
     matched_fields: List[str] = Field(default_factory=list)
 
 
+class RankingConfig(BaseModel):
+    """Configurable weighted signals for explainable multi-factor ranking.
+
+    Relevance scores produced with this configuration are deterministic weighted ranking
+    indicators, NOT probabilities of technical interchangeability.
+    """
+
+    exact_match_weight: float = Field(default=0.35, ge=0.0)
+    canonical_exact_factor: float = Field(default=1.00, ge=0.0, le=1.0)
+    alias_exact_factor: float = Field(default=0.90, ge=0.0, le=1.0)
+    manufacturer_qualified_exact_factor: float = Field(default=0.85, ge=0.0, le=1.0)
+    full_text_weight: float = Field(default=0.20, ge=0.0)
+    fuzzy_similarity_weight: float = Field(default=0.14, ge=0.0)
+    technical_attribute_weight: float = Field(default=0.15, ge=0.0)
+    compatibility_weight: float = Field(default=0.12, ge=0.0)
+    manufacturer_match_weight: float = Field(default=0.06, ge=0.0)
+    inventory_availability_weight: float = Field(default=0.07, ge=0.0)
+    inventory_freshness_weight: float = Field(default=0.05, ge=0.0)
+    incompatible_penalty: float = Field(default=0.40, ge=0.0)
+    availability_saturation_qty: int = Field(default=20, ge=1)
+    freshness_full_days: float = Field(default=7.0, ge=0.1)
+    freshness_stale_days: float = Field(default=90.0, ge=1.0)
+
+
+class RankSignalContribution(BaseModel):
+    """Single signal's normalized input, weight, and contribution to ranking."""
+
+    signal: str
+    raw_value: float
+    weight: float
+    contribution: float
+    matched: bool
+    detail: str
+
+
+class StockAvailabilitySummary(BaseModel):
+    """Separated stock dimension summarizing visible verified inventory only."""
+
+    total_free_quantity: int
+    listing_count: int
+    in_stock: bool
+    most_recent_verified_at: Optional[datetime] = None
+    freshness_status: str
+
+
+class SeparatedSearchDimensions(BaseModel):
+    """Explicit separation of independent evaluation dimensions (never collapsed into one number)."""
+
+    search_relevance: float
+    technical_compatibility: CompatibilityClassification
+    is_valid_alternative: bool
+    requires_engineering_validation: bool
+    stock_availability: StockAvailabilitySummary
+    distance_km: Optional[float] = None
+    unit_price: Optional[Decimal] = None
+    currency: Optional[str] = None
+    delivery_estimate: Optional[str] = None
+
+
+class SearchRankingBreakdown(BaseModel):
+    """Machine-readable ranking explanation attached to each search result."""
+
+    final_score: float
+    is_probability: bool = False
+    score_note: str = (
+        "Weighted relevance ranking metric only; NOT a probability of technical interchangeability."
+    )
+    priority_tier: SearchMatchTier
+    priority_rank: int
+    compatibility_classification: CompatibilityClassification
+    is_valid_alternative: bool
+    requires_engineering_validation: bool
+    signals: List[RankSignalContribution] = Field(default_factory=list)
+    matching_signals: List[str] = Field(default_factory=list)
+    negative_signals: List[str] = Field(default_factory=list)
+    missing_specifications: List[str] = Field(default_factory=list)
+    inventory_availability_contribution: float = 0.0
+    inventory_freshness_contribution: float = 0.0
+    ranking_reasons: List[str] = Field(default_factory=list)
+
+
 class PartSearchItem(BaseModel):
     """Single deduplicated canonical part entry in hybrid search results."""
 
@@ -128,6 +210,11 @@ class PartSearchItem(BaseModel):
     priority_rank: int
     relevance_score: float
     text_signals: TextMatchSignal
+    compatibility_classification: CompatibilityClassification
+    is_valid_alternative: bool
+    requires_engineering_validation: bool
+    ranking_explanation: SearchRankingBreakdown
+    dimensions: SeparatedSearchDimensions
     explanation: str
     inventory_listings: List[MatchedInventoryListing]
     total_free_quantity: int

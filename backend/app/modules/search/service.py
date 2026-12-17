@@ -1,9 +1,14 @@
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.modules.inventory.models import Inventory
+from app.modules.normalization.attributes import (
+    ExtractedTechnicalSpecs,
+    extract_technical_attributes,
+)
 from app.modules.normalization.models import Part
 from app.modules.normalization.rules import (
     build_part_number_compact_key,
@@ -17,6 +22,7 @@ from app.modules.normalization.rules import (
 from app.modules.organizations.models import Organization
 from app.modules.organizations.schemas import OrganizationPublic
 from app.modules.search import repository
+from app.modules.search.ranking import SearchCandidateInput, rank_search_candidates
 from app.modules.search.schemas import (
     CanonicalPartSummary,
     ExactMatchCandidate,
@@ -25,6 +31,7 @@ from app.modules.search.schemas import (
     MatchedInventoryListing,
     PartSearchItem,
     PartSearchResponse,
+    RankingConfig,
     SearchConfig,
     SearchMatchTier,
     TextMatchSignal,
@@ -418,6 +425,11 @@ def search_parts(
     page: int = 1,
     page_size: int = 20,
     config: Optional[SearchConfig] = None,
+    ranking_config: Optional[RankingConfig] = None,
+    target_part: Optional[Part] = None,
+    target_specs: Optional[ExtractedTechnicalSpecs] = None,
+    exclude_incompatible: bool = False,
+    reference_time: Optional[datetime] = None,
 ) -> PartSearchResponse:
     """Execute unified part discovery combining exact, full-text, and fuzzy matching.
 
@@ -601,58 +613,75 @@ def search_parts(
                 )
             )
 
-    # Fetch visible inventory listings cleanly without N+1 queries
-    if only_with_stock:
+    # Single batched visible inventory query across bounded candidates (zero N+1 queries)
+    listings_by_part: Dict[UUID, List[MatchedInventoryListing]] = {}
+    if ordered_entries:
         all_part_ids = [entry[0].id for entry in ordered_entries]
         visible_rows = repository.fetch_visible_inventory_for_parts(
             db,
             all_part_ids,
             caller_org_id=caller_org_id,
-            in_stock_only=True,
+            in_stock_only=True if only_with_stock else in_stock_only,
             include_own_unverified=include_own_unverified,
         )
-        listings_by_part: Dict[UUID, List[MatchedInventoryListing]] = {}
         for inv, org in visible_rows:
             listings_by_part.setdefault(inv.part_id, []).append(
                 _to_inventory_listing(inv, org, caller_org_id)
             )
-        ordered_entries = [entry for entry in ordered_entries if listings_by_part.get(entry[0].id)]
-    else:
-        listings_by_part = {}
+        if only_with_stock:
+            ordered_entries = [entry for entry in ordered_entries if listings_by_part.get(entry[0].id)]
 
-    total = len(ordered_entries)
+    # Prepare target / query specs once for explainable compatibility + ranking
+    effective_target_specs = target_specs
+    effective_target_category = clean_category
+    if effective_target_specs is None and target_part is not None:
+        effective_target_specs = extract_technical_attributes(
+            name=target_part.name,
+            description=target_part.description,
+            canonical_part_number=target_part.canonical_part_number,
+            manufacturer=target_part.manufacturer,
+            category=target_part.category,
+            specs=target_part.specs if isinstance(target_part.specs, dict) else None,
+        )
+        effective_target_category = target_part.category
+
+    query_specs = (
+        extract_technical_attributes(
+            name=norm_query,
+            manufacturer=norm_mfg,
+            category=clean_category,
+        )
+        if norm_query is not None
+        else None
+    )
+
+    candidate_inputs = [
+        SearchCandidateInput(
+            part=part_summary,
+            match_tier=tier,
+            text_signals=signals,
+            retrieval_explanation=explanation,
+            inventory_listings=listings_by_part.get(part_summary.id, []),
+            same_target_identity=bool(target_part is not None and part_summary.id == target_part.id),
+        )
+        for part_summary, tier, _raw_score, signals, explanation in ordered_entries
+    ]
+
+    ranked_items = rank_search_candidates(
+        candidate_inputs,
+        norm_mfg_filter=norm_mfg,
+        query_specs=query_specs,
+        query_category=clean_category,
+        explicit_target_specs=effective_target_specs,
+        explicit_target_category=effective_target_category,
+        ranking_config=ranking_config,
+        exclude_incompatible=exclude_incompatible,
+        reference_time=reference_time,
+    )
+
+    total = len(ranked_items)
     offset = (safe_page - 1) * safe_page_size
-    page_entries = ordered_entries[offset : offset + safe_page_size]
-
-    if not only_with_stock and page_entries:
-        page_part_ids = [entry[0].id for entry in page_entries]
-        visible_rows = repository.fetch_visible_inventory_for_parts(
-            db,
-            page_part_ids,
-            caller_org_id=caller_org_id,
-            in_stock_only=in_stock_only,
-            include_own_unverified=include_own_unverified,
-        )
-        for inv, org in visible_rows:
-            listings_by_part.setdefault(inv.part_id, []).append(
-                _to_inventory_listing(inv, org, caller_org_id)
-            )
-
-    items: List[PartSearchItem] = []
-    for part_summary, tier, score, signals, explanation in page_entries:
-        part_listings = listings_by_part.get(part_summary.id, [])
-        items.append(
-            PartSearchItem(
-                part=part_summary,
-                match_tier=tier,
-                priority_rank=_TIER_PRIORITY_RANK[tier],
-                relevance_score=score,
-                text_signals=signals,
-                explanation=explanation,
-                inventory_listings=part_listings,
-                total_free_quantity=sum(listing.free_quantity for listing in part_listings),
-            )
-        )
+    items = ranked_items[offset : offset + safe_page_size]
 
     return PartSearchResponse(
         query_original=raw_query,
