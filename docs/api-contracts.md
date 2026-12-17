@@ -148,24 +148,31 @@
 - **Response (`200 OK`):** Paginated list of `InventoryItem`.
 
 ### `POST /api/v1/inventory`
-- **Purpose:** Manually add a single inventory item; triggers normalization to link/create canonical part.
+- **Purpose:** Manually add an inventory item referencing an existing canonical `part_id` (requires `VERIFIED` organization).
 - **Auth:** Authenticated (`ORG_USER`, `ORG_ADMIN` of `VERIFIED` org).
 - **Request:**
   ```json
   {
+    "part_id": "uuid",
     "original_part_number": "SKF 6205 2RS1",
-    "original_description": "Deep groove ball bearing 25x52x15 rubber seal",
-    "category": "Bearings",
+    "original_name": "Deep groove ball bearing 25x52x15 rubber seal",
     "condition": "NEW",
-    "quantity_available": 8,
+    "available_quantity": 8,
+    "reserved_quantity": 0,
     "unit_price": 395.00,
     "currency": "INR",
-    "warehouse_location": "Aisle 3, Bin 12",
-    "specs": { "bore_mm": 25, "od_mm": 52, "width_mm": 15, "seal_type": "2RS" }
+    "warehouse_location": "Aisle 3, Bin 12"
   }
   ```
 - **Response (`201 Created`):** `InventoryItem`
-- **Errors:** `403 Forbidden` (`ORG_NOT_VERIFIED`), `409 Conflict` (duplicate org+part+condition), `422 Unprocessable Entity`.
+- **Errors:** `403 Forbidden` (`ORG_NOT_VERIFIED`), `404 Not Found` (`PART_NOT_FOUND`), `409 Conflict` (`INVENTORY_DUPLICATE`), `422 Unprocessable Entity`.
+
+### `POST /api/v1/inventory/{inventory_id}/verify`
+- **Purpose:** Verify or flag stock freshness, update `last_verified_at` (and optionally `available_quantity`), and record a `VerificationLog` audit entry.
+- **Auth:** Authenticated (owning org member/owner or `NETWORK_ADMIN`).
+- **Request:** `{ "verification_status": "VERIFIED" | "FLAGGED" | "PENDING", "available_quantity": 7, "reason": "Physical bin count" }`
+- **Response (`200 OK`):** `InventoryItem`
+- **Errors:** `400 Bad Request` (`INVALID_QUANTITY`), `403 Forbidden`, `404 Not Found`.
 
 ### `PATCH /api/v1/inventory/{inventory_id}`
 - **Purpose:** Update quantity, unit price, condition, warehouse location, or refresh `last_verified_at`.
