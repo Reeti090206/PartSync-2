@@ -31,6 +31,23 @@ def get_dialect_name(db: Session) -> str:
     return bind.dialect.name if bind is not None else "unknown"
 
 
+def fetch_parts_by_ids(
+    db: Session,
+    part_ids: Iterable[UUID],
+) -> Dict[UUID, Part]:
+    """Batch-load canonical Parts with aliases by UUID (zero N+1 queries)."""
+    ids = list(dict.fromkeys(part_ids))
+    if not ids:
+        return {}
+    stmt = (
+        select(Part)
+        .options(selectinload(Part.aliases))
+        .where(Part.id.in_(ids))
+    )
+    parts = db.execute(stmt).scalars().unique().all()
+    return {part.id: part for part in parts}
+
+
 def _sql_compact_alnum(column: ColumnElement[str]) -> ColumnElement[str]:
     """Strip common ASCII separators in SQL for dialect-safe candidate pre-filtering."""
     expr: ColumnElement[str] = func.upper(column)

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import not_found
+from app.modules.compatibility.service import compare_parts
 from app.modules.inventory.models import Inventory
 from app.modules.normalization.attributes import (
     ExtractedTechnicalSpecs,
@@ -19,6 +21,7 @@ from app.modules.normalization.rules import (
     strip_manufacturer_prefix,
     tokenize_search_query,
 )
+from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
 from app.modules.organizations.schemas import OrganizationPublic
 from app.modules.search import repository
@@ -29,7 +32,11 @@ from app.modules.search.schemas import (
     ExactMatchType,
     ExactPartSearchResult,
     MatchedInventoryListing,
+    PartCompareRequest,
+    PartCompareResponse,
+    PartComparisonItem,
     PartSearchItem,
+    PartSearchRequest,
     PartSearchResponse,
     RankingConfig,
     SearchConfig,
@@ -694,4 +701,85 @@ def search_parts(
         total=total,
         page=safe_page,
         page_size=safe_page_size,
+    )
+
+
+def search_parts_for_api(
+    db: Session,
+    payload: PartSearchRequest,
+    caller: CallerContext,
+) -> PartSearchResponse:
+    """Resolve authenticated target context and execute explainable hybrid search."""
+    target_part: Optional[Part] = None
+    explicit_target_specs: Optional[ExtractedTechnicalSpecs] = None
+
+    if payload.target_part_id is not None:
+        parts_map = repository.fetch_parts_by_ids(db, [payload.target_part_id])
+        target_part = parts_map.get(payload.target_part_id)
+        if target_part is None:
+            raise not_found(
+                "TARGET_PART_NOT_FOUND",
+                f"Target part '{payload.target_part_id}' was not found.",
+            )
+    elif payload.target_specs is not None:
+        explicit_target_specs = extract_technical_attributes(
+            category=payload.category,
+            manufacturer=payload.manufacturer,
+            specs=payload.target_specs,
+        )
+
+    return search_parts(
+        db,
+        payload.query,
+        manufacturer=payload.manufacturer,
+        category=payload.category,
+        caller_org_id=caller.organization_id,
+        in_stock_only=True,
+        include_own_unverified=False,
+        only_with_stock=payload.in_stock_only,
+        page=payload.page,
+        page_size=payload.page_size,
+        target_part=target_part,
+        target_specs=explicit_target_specs,
+        exclude_incompatible=payload.exclude_incompatible,
+    )
+
+
+def compare_parts_for_api(
+    db: Session,
+    payload: PartCompareRequest,
+) -> PartCompareResponse:
+    """Compare a target canonical part against candidate canonical parts safely."""
+    all_ids = [payload.target_part_id, *payload.candidate_part_ids]
+    parts_map = repository.fetch_parts_by_ids(db, all_ids)
+
+    target_part = parts_map.get(payload.target_part_id)
+    if target_part is None:
+        raise not_found(
+            "TARGET_PART_NOT_FOUND",
+            f"Target part '{payload.target_part_id}' was not found.",
+        )
+
+    comparisons: List[PartComparisonItem] = []
+    seen_candidates: Set[UUID] = set()
+    for candidate_id in payload.candidate_part_ids:
+        if candidate_id in seen_candidates:
+            continue
+        seen_candidates.add(candidate_id)
+        candidate_part = parts_map.get(candidate_id)
+        if candidate_part is None:
+            raise not_found(
+                "CANDIDATE_PART_NOT_FOUND",
+                f"Candidate part '{candidate_id}' was not found.",
+            )
+        comparisons.append(
+            PartComparisonItem(
+                candidate_part=_to_part_summary(candidate_part),
+                compatibility=compare_parts(target_part, candidate_part),
+            )
+        )
+
+    return PartCompareResponse(
+        target_part=_to_part_summary(target_part),
+        comparisons=comparisons,
     )

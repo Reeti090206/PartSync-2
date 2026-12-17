@@ -4,10 +4,10 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.db.enums import InventoryVerificationStatus, PartCondition
-from app.modules.compatibility.schemas import CompatibilityClassification
+from app.modules.compatibility.schemas import CompatibilityClassification, CompatibilityResult
 from app.modules.organizations.schemas import OrganizationPublic
 
 
@@ -233,3 +233,66 @@ class PartSearchResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class PartSearchRequest(BaseModel):
+    """Validated JSON request body for authenticated hybrid part search."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Optional[str] = Field(default=None, max_length=300)
+    manufacturer: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[str] = Field(default=None, max_length=100)
+    in_stock_only: bool = False
+    exclude_incompatible: bool = False
+    target_part_id: Optional[UUID] = None
+    target_specs: Optional[Dict[str, Any]] = None
+    page: int = Field(default=1, ge=1, le=1000)
+    page_size: int = Field(default=20, ge=1, le=100)
+
+    @field_validator("target_specs")
+    @classmethod
+    def _validate_target_specs(
+        cls, value: Optional[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return None
+        if len(value) > 30:
+            raise ValueError("target_specs cannot contain more than 30 attributes.")
+        for key, item in value.items():
+            if not isinstance(key, str) or not key.strip() or len(key) > 64:
+                raise ValueError("target_specs keys must be non-empty strings up to 64 chars.")
+            if item is not None and not isinstance(item, (str, int, float, bool)):
+                raise ValueError(f"target_specs['{key}'] must be a scalar JSON value.")
+            if not isinstance(item, bool) and isinstance(item, (int, float)) and item < 0:
+                raise ValueError(f"target_specs['{key}'] must not be negative.")
+        return value
+
+    @model_validator(mode="after")
+    def _check_exclusive_target(self) -> "PartSearchRequest":
+        if self.target_part_id is not None and self.target_specs is not None:
+            raise ValueError("Provide either target_part_id or target_specs, not both.")
+        return self
+
+
+class PartCompareRequest(BaseModel):
+    """Request body for comparing a target canonical part against candidate parts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_part_id: UUID
+    candidate_part_ids: List[UUID] = Field(min_length=1, max_length=25)
+
+
+class PartComparisonItem(BaseModel):
+    """Compatibility assessment for a single candidate part relative to target."""
+
+    candidate_part: CanonicalPartSummary
+    compatibility: CompatibilityResult
+
+
+class PartCompareResponse(BaseModel):
+    """Structured multi-candidate compatibility comparison response."""
+
+    target_part: CanonicalPartSummary
+    comparisons: List[PartComparisonItem]
