@@ -2,10 +2,12 @@ from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
+from typing import cast
+
 import pytest
 from fastapi.testclient import TestClient
 from geoalchemy2 import Geography
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import Table, create_engine, event, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
@@ -31,13 +33,15 @@ def _compile_geography_sqlite(_type: Geography, _compiler: object, **_kw: object
 
 def _prepare_sqlite_models() -> None:
     for model in (Organization, User):
-        table = model.__table__
+        table = cast(Table, model.__table__)
         for col in table.columns:
             if col.server_default is not None:
                 text_val = str(getattr(col.server_default, "arg", ""))
                 if "gen_random_uuid" in text_val or "now()" in text_val:
                     col.server_default = None
-        table.indexes = {idx for idx in table.indexes if idx.name != "idx_orgs_location"}
+        for idx in list(table.indexes):
+            if idx.name == "idx_orgs_location":
+                table.indexes.discard(idx)
 
 
 @pytest.fixture()
@@ -72,7 +76,7 @@ def auth_client() -> Generator[tuple[TestClient, sessionmaker[Session], UUID], N
 
     _prepare_sqlite_models()
     for model in (Organization, User):
-        model.__table__.create(bind=engine, checkfirst=True)
+        cast(Table, model.__table__).create(bind=engine, checkfirst=True)
 
     TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
 

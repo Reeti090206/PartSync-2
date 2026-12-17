@@ -2,10 +2,12 @@ from collections.abc import Generator
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
+from typing import cast
+
 import pytest
 from fastapi.testclient import TestClient
 from geoalchemy2 import Geography
-from sqlalchemy import create_engine, event
+from sqlalchemy import Table, create_engine, event
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
@@ -30,14 +32,16 @@ def _compile_geography_sqlite(_type: Geography, _compiler: object, **_kw: object
 
 def _strip_pg_server_defaults_for_sqlite() -> None:
     for model in (Organization, User, VerificationLog):
-        table = model.__table__
+        table = cast(Table, model.__table__)
         for col in table.columns:
             if col.server_default is not None:
                 text_val = str(getattr(col.server_default, "arg", ""))
                 if "gen_random_uuid" in text_val or "now()" in text_val:
                     col.server_default = None
         # Remove PostgreSQL-specific GiST index for SQLite test DDL
-        table.indexes = {idx for idx in table.indexes if idx.name != "idx_orgs_location"}
+        for idx in list(table.indexes):
+            if idx.name == "idx_orgs_location":
+                table.indexes.discard(idx)
 
 
 @pytest.fixture()
@@ -76,7 +80,7 @@ def org_client() -> Generator[tuple[TestClient, sessionmaker[Session]], None, No
 
     _strip_pg_server_defaults_for_sqlite()
     for model in (Organization, User, VerificationLog):
-        model.__table__.create(bind=engine, checkfirst=True)
+        cast(Table, model.__table__).create(bind=engine, checkfirst=True)
 
     TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
 
