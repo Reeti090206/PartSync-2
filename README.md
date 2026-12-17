@@ -27,14 +27,24 @@ Install the following directly on your Windows machine (or use a shared remote P
 
 ## Initial Setup (Windows PowerShell)
 
-### 1. Create Database & Enable Extensions
-1. Ensure PostgreSQL 15+ is running locally (and install **PostGIS** via PostgreSQL Stack Builder / Spatial Extensions).
-2. Create `partsync_dev` and enable extensions:
+### 1. Initialize a Fresh PostgreSQL + PostGIS Database
+1. Ensure PostgreSQL 15+ is running locally and **PostGIS** is installed via PostgreSQL Stack Builder (Spatial Extensions).
+2. Create a fresh database (do not drop an existing database with data):
 ```powershell
 psql -U postgres -c "CREATE DATABASE partsync_dev;"
-psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
-psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS postgis;"
-psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+```
+3. Run Alembic migrations (automatically enables `pgcrypto`, `postgis`, `pg_trgm` and creates all 12 tables, FKs, indexes, and constraints):
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+Copy-Item .env.example .env
+# Update .env with your DATABASE_URL and JWT_SECRET_KEY
+alembic upgrade head
+alembic current
+```
+4. Verify the 12 tables exist:
+```powershell
+psql -U postgres -d partsync_dev -c "\dt"
 ```
 
 ### 2. Backend Setup (PowerShell)
@@ -45,6 +55,7 @@ python -m venv .venv
 pip install -r requirements.txt
 Copy-Item .env.example .env
 # Update .env with your DATABASE_URL and JWT_SECRET_KEY
+alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 Health check: `http://localhost:8000/health` and `http://localhost:8000/api/v1/health`
