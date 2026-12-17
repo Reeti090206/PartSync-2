@@ -679,3 +679,292 @@ def approve_import_job(
     db.commit()
     db.refresh(job)
     return job
+
+
+def _is_postgresql(db: Session) -> bool:
+    bind = db.get_bind()
+    return bool(bind is not None and bind.dialect.name == "postgresql")
+
+
+def list_import_jobs(
+    db: Session,
+    current_user: User,
+    *,
+    workflow_status: Optional[ImportWorkflowStatus] = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> Tuple[List[InventoryImport], int]:
+    """List inventory import jobs strictly scoped to the caller's organization."""
+    stmt = select(InventoryImport).where(
+        InventoryImport.organization_id == current_user.organization_id
+    )
+    if workflow_status is not None:
+        stmt = stmt.where(InventoryImport.workflow_status == workflow_status)
+
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    safe_page = max(1, page)
+    safe_size = max(1, min(page_size, 100))
+    items = (
+        db.execute(
+            stmt.order_by(InventoryImport.created_at.desc())
+            .offset((safe_page - 1) * safe_size)
+            .limit(safe_size)
+        )
+        .scalars()
+        .all()
+    )
+    return list(items), int(total)
+
+
+def get_import_job_detail(
+    db: Session,
+    import_id: UUID,
+    current_user: User,
+) -> InventoryImport:
+    """Retrieve a single organization-scoped InventoryImport job."""
+    return _get_job_for_org(db, import_id, current_user)
+
+
+def cancel_import_job(
+    db: Session,
+    import_id: UUID,
+    current_user: User,
+) -> InventoryImport:
+    """Cancel an unexecuted staged import job without touching inventory."""
+    job = _get_job_for_org(db, import_id, current_user)
+    if job.workflow_status in (
+        ImportWorkflowStatus.EXECUTING,
+        ImportWorkflowStatus.COMPLETED,
+        ImportWorkflowStatus.COMPLETED_WITH_ERRORS,
+    ):
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "IMPORT_ALREADY_FINALIZED",
+            f"Cannot cancel import in status {job.workflow_status.value}.",
+        )
+    job.workflow_status = ImportWorkflowStatus.CANCELLED
+    job.status = ImportStatus.FAILED
+    job.completed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def execute_import_job(
+    db: Session,
+    import_id: UUID,
+    current_user: User,
+    payload: Optional[ImportExecuteRequest] = None,
+) -> InventoryImport:
+    """Execute an approved import transactionally with row savepoints and idempotency."""
+    is_pg = _is_postgresql(db)
+    job_stmt = select(InventoryImport).where(InventoryImport.id == import_id)
+    if is_pg:
+        job_stmt = job_stmt.with_for_update()
+
+    job = db.execute(job_stmt).scalar_one_or_none()
+    if job is None:
+        raise not_found("IMPORT_JOB_NOT_FOUND", "Inventory import job was not found.")
+    ensure_org_access(current_user, job.organization_id, allow_network_admin=False)
+
+    req_key = payload.idempotency_key if payload else None
+
+    if job.workflow_status == ImportWorkflowStatus.EXECUTING:
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "IMPORT_ALREADY_EXECUTING",
+            "This import job is currently executing in another request.",
+        )
+
+    if job.workflow_status in (
+        ImportWorkflowStatus.COMPLETED,
+        ImportWorkflowStatus.COMPLETED_WITH_ERRORS,
+    ):
+        if (
+            req_key is not None
+            and job.execution_idempotency_key is not None
+            and req_key != job.execution_idempotency_key
+        ):
+            raise AppException(
+                status.HTTP_409_CONFLICT,
+                "IMPORT_ALREADY_EXECUTED",
+                "Import job was already executed with a different idempotency key.",
+            )
+        # Idempotent replay: return previously completed job without touching stock again
+        return job
+
+    if job.workflow_status != ImportWorkflowStatus.APPROVED:
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "IMPORT_NOT_APPROVED",
+            f"Import job must be APPROVED before execution (current status: {job.workflow_status.value}).",
+        )
+
+    org = db.execute(
+        select(Organization).where(Organization.id == job.organization_id)
+    ).scalar_one_or_none()
+    if org is None:
+        raise not_found("ORGANIZATION_NOT_FOUND", "Owning organization not found.")
+    if org.verification_status != VerificationStatus.VERIFIED:
+        raise AppException(
+            status.HTTP_403_FORBIDDEN,
+            "ORG_NOT_VERIFIED",
+            "Only verified organizations can commit imported inventory to the network.",
+        )
+
+    if payload and payload.quantity_mode is not None:
+        job.quantity_mode = payload.quantity_mode
+
+    job.workflow_status = ImportWorkflowStatus.EXECUTING
+    job.execution_idempotency_key = req_key or job.execution_idempotency_key or str(uuid4())
+    db.flush()
+
+    rows = _load_job_rows(db, job.id)
+    now = datetime.now(timezone.utc)
+    imported_count = 0
+    new_parts_count = 0
+    failed_count = 0
+    skipped_count = 0
+
+    for row in rows:
+        if row.execution_status == ImportRowExecutionStatus.APPLIED:
+            imported_count += 1
+            continue
+
+        if row.action == ImportRowAction.SKIP:
+            row.execution_status = ImportRowExecutionStatus.SKIPPED
+            skipped_count += 1
+            continue
+
+        if (
+            row.validation_status in (ImportRowValidationStatus.INVALID, ImportRowValidationStatus.DUPLICATE)
+            or row.action == ImportRowAction.ERROR
+        ):
+            row.execution_status = ImportRowExecutionStatus.FAILED
+            if not row.execution_error and row.errors:
+                row.execution_error = row.errors[0].get("message", "Row validation failed.")
+            failed_count += 1
+            continue
+
+        if row.normalized_quantity is None or not row.raw_name:
+            row.execution_status = ImportRowExecutionStatus.FAILED
+            row.execution_error = "Missing normalized quantity or product name."
+            failed_count += 1
+            continue
+
+        try:
+            with db.begin_nested():
+                part_id = row.matched_part_id
+                if part_id is None:
+                    if not row.create_new_part_approved or not row.raw_part_number:
+                        raise ValueError("No canonical part match or new-part approval on row.")
+                    created_part, was_created = create_canonical_part_safely(
+                        db,
+                        raw_part_number=row.raw_part_number,
+                        name=row.raw_name,
+                        category=row.proposed_part_category or row.category,
+                        manufacturer=row.raw_manufacturer,
+                        description=row.raw_name,
+                        specs=row.extracted_specs,
+                        is_synthetic=job.is_synthetic,
+                    )
+                    part_id = created_part.id
+                    row.matched_part_id = part_id
+                    if was_created:
+                        new_parts_count += 1
+
+                cond = row.condition or PartCondition.NEW
+                inv_stmt = select(Inventory).where(
+                    Inventory.organization_id == job.organization_id,
+                    Inventory.part_id == part_id,
+                    Inventory.condition == cond,
+                )
+                if is_pg:
+                    inv_stmt = inv_stmt.with_for_update()
+
+                existing_inv = db.execute(inv_stmt).scalar_one_or_none()
+                if existing_inv is not None:
+                    projected_qty = (
+                        row.normalized_quantity
+                        if job.quantity_mode == ImportQuantityMode.REPLACE
+                        else existing_inv.available_quantity + row.normalized_quantity
+                    )
+                    if projected_qty < existing_inv.reserved_quantity:
+                        raise ValueError(
+                            f"Projected available quantity ({projected_qty}) is below reserved quantity ({existing_inv.reserved_quantity})."
+                        )
+                    existing_inv.available_quantity = projected_qty
+                    existing_inv.original_part_number = row.raw_part_number or existing_inv.original_part_number
+                    existing_inv.original_name = row.raw_name
+                    if row.unit_price is not None:
+                        existing_inv.unit_price = row.unit_price
+                        existing_inv.currency = row.currency
+                    if row.warehouse_location is not None:
+                        existing_inv.warehouse_location = row.warehouse_location
+                    existing_inv.verification_status = InventoryVerificationStatus.VERIFIED
+                    existing_inv.last_verified_at = now
+                    existing_inv.import_id = job.id
+                    existing_inv.updated_at = now
+                    target_inv_id = existing_inv.id
+                else:
+                    new_inv = Inventory(
+                        id=uuid4(),
+                        organization_id=job.organization_id,
+                        part_id=part_id,
+                        original_part_number=row.raw_part_number,
+                        original_name=row.raw_name,
+                        condition=cond,
+                        available_quantity=row.normalized_quantity,
+                        reserved_quantity=0,
+                        unit_price=row.unit_price,
+                        currency=row.currency,
+                        warehouse_location=row.warehouse_location,
+                        verification_status=InventoryVerificationStatus.VERIFIED,
+                        last_verified_at=now,
+                        import_id=job.id,
+                        is_synthetic=job.is_synthetic,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    db.add(new_inv)
+                    db.flush()
+                    target_inv_id = new_inv.id
+
+                row.execution_status = ImportRowExecutionStatus.APPLIED
+                row.resulting_inventory_id = target_inv_id
+                row.execution_error = None
+                imported_count += 1
+        except Exception as exc:
+            row.execution_status = ImportRowExecutionStatus.FAILED
+            row.execution_error = str(exc)
+            row.validation_status = ImportRowValidationStatus.INVALID
+            row.errors = list(row.errors or []) + [
+                {
+                    "code": "EXECUTION_ROW_FAILED",
+                    "field": "quantity",
+                    "message": str(exc),
+                }
+            ]
+            failed_count += 1
+
+    job.imported_rows = imported_count
+    job.new_parts_created = new_parts_count
+    job.failed_rows = failed_count
+    job.skipped_rows = skipped_count
+    job.executed_by = current_user.id
+    job.completed_at = now
+
+    if imported_count == 0 and failed_count > 0:
+        job.status = ImportStatus.FAILED
+        job.workflow_status = ImportWorkflowStatus.FAILED
+    elif failed_count > 0:
+        job.status = ImportStatus.COMPLETED_WITH_ERRORS
+        job.workflow_status = ImportWorkflowStatus.COMPLETED_WITH_ERRORS
+    else:
+        job.status = ImportStatus.COMPLETED
+        job.workflow_status = ImportWorkflowStatus.COMPLETED
+
+    _recompute_job_counters_and_summary(job, rows)
+    db.commit()
+    db.refresh(job)
+    return job
