@@ -27,9 +27,9 @@ Install the following directly on your Windows machine (or use a shared remote P
 
 ## Initial Setup (Windows PowerShell)
 
-> **Note:** Phase 0 establishes the technical blueprint under `docs/`. Application source directories (`backend/`, `frontend/`) are created in Phase 1.
-
 ### 1. Create Database & Enable Extensions
+1. Ensure PostgreSQL 15+ is running locally (and install **PostGIS** via PostgreSQL Stack Builder / Spatial Extensions).
+2. Create `partsync_dev` and enable extensions:
 ```powershell
 psql -U postgres -c "CREATE DATABASE partsync_dev;"
 psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
@@ -37,26 +37,27 @@ psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 psql -U postgres -d partsync_dev -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
 ```
 
-### 2. Backend Setup (Phase 1+)
+### 2. Backend Setup (PowerShell)
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-# Update .env with DATABASE_URL and JWT_SECRET_KEY
-alembic upgrade head
+# Update .env with your DATABASE_URL and JWT_SECRET_KEY
 uvicorn app.main:app --reload --port 8000
 ```
+Health check: `http://localhost:8000/health` and `http://localhost:8000/api/v1/health`
 
-### 3. Frontend Setup (Phase 1+)
+### 3. Frontend Setup (PowerShell)
 ```powershell
 cd frontend
 npm install
 Copy-Item .env.local.example .env.local
-# Set NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
+# Ensure NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
 npm run dev
 ```
+Open `http://localhost:3000/dashboard` to verify live frontend-to-backend-to-PostgreSQL connectivity.
 
 ---
 

@@ -1,0 +1,53 @@
+from fastapi import FastAPI, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.core.config import get_settings
+from app.db.session import check_database_health
+
+
+def create_app() -> FastAPI:
+    """Create and configure the PartSync FastAPI modular monolith."""
+    settings = get_settings()
+
+    application = FastAPI(
+        title=settings.APP_NAME,
+        version="0.1.0",
+        description="PartSync — Industrial Spare Parts Intelligence Network",
+    )
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @application.get("/health", tags=["System"])
+    @application.get("/api/v1/health", tags=["System"])
+    def health_check() -> JSONResponse:
+        db_connected, postgis_enabled, error_detail = check_database_health()
+        if not db_connected:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "status": "degraded",
+                    "database": "disconnected",
+                    "postgis": False,
+                    "detail": error_detail if settings.DEBUG else "Database unavailable",
+                },
+            )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "status": "ok",
+                "database": "connected",
+                "postgis": postgis_enabled,
+            },
+        )
+
+    return application
+
+
+app = create_app()
