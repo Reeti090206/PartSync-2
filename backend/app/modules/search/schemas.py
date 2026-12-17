@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.enums import InventoryVerificationStatus, PartCondition
 from app.modules.organizations.schemas import OrganizationPublic
@@ -20,8 +20,36 @@ class ExactMatchType(str, Enum):
     NONE = "NONE"
 
 
+class SearchMatchTier(str, Enum):
+    """Ordered priority tier for hybrid part search (Checkpoint 4.4)."""
+
+    CANONICAL_PART_NUMBER = "CANONICAL_PART_NUMBER"
+    REGISTERED_ALIAS = "REGISTERED_ALIAS"
+    MANUFACTURER_QUALIFIED = "MANUFACTURER_QUALIFIED"
+    FULL_TEXT = "FULL_TEXT"
+    FUZZY = "FUZZY"
+
+
+class SearchConfig(BaseModel):
+    """Configurable thresholds and candidate limits for FTS and fuzzy search."""
+
+    enable_fts: bool = True
+    enable_fuzzy: bool = True
+    trigram_threshold: float = Field(default=0.25, ge=0.05, le=1.0)
+    word_similarity_threshold: float = Field(default=0.45, ge=0.1, le=1.0)
+    min_fuzzy_score: float = Field(default=0.25, ge=0.05, le=1.0)
+    max_fts_candidates: int = Field(default=200, ge=1, le=1000)
+    max_fuzzy_candidates: int = Field(default=200, ge=1, le=1000)
+    fts_weight: float = Field(default=0.6, ge=0.0)
+    name_similarity_weight: float = Field(default=0.35, ge=0.0)
+    part_number_similarity_weight: float = Field(default=0.30, ge=0.0)
+    manufacturer_weight: float = Field(default=0.20, ge=0.0)
+    alias_weight: float = Field(default=0.20, ge=0.0)
+    description_weight: float = Field(default=0.15, ge=0.0)
+
+
 class CanonicalPartSummary(BaseModel):
-    """Canonical part metadata returned in exact match results."""
+    """Canonical part metadata returned in search results."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -78,3 +106,43 @@ class ExactPartSearchResult(BaseModel):
     is_ambiguous: bool = False
     explanation: str
     matches: List[ExactMatchCandidate]
+
+
+class TextMatchSignal(BaseModel):
+    """Diagnostic breakdown of FTS and trigram similarity signals (not interchangeability)."""
+
+    fts_rank: float = 0.0
+    name_similarity: float = 0.0
+    part_number_similarity: float = 0.0
+    manufacturer_similarity: float = 0.0
+    description_similarity: float = 0.0
+    alias_similarity: float = 0.0
+    matched_fields: List[str] = Field(default_factory=list)
+
+
+class PartSearchItem(BaseModel):
+    """Single deduplicated canonical part entry in hybrid search results."""
+
+    part: CanonicalPartSummary
+    match_tier: SearchMatchTier
+    priority_rank: int
+    relevance_score: float
+    text_signals: TextMatchSignal
+    explanation: str
+    inventory_listings: List[MatchedInventoryListing]
+    total_free_quantity: int
+
+
+class PartSearchResponse(BaseModel):
+    """Paginated hybrid search response preserving exact > FTS > fuzzy priority."""
+
+    query_original: Optional[str] = None
+    query_normalized: Optional[str] = None
+    manufacturer_filter_normalized: Optional[str] = None
+    category_filter: Optional[str] = None
+    exact_match_found: bool = False
+    dialect_used: str
+    items: List[PartSearchItem]
+    total: int
+    page: int
+    page_size: int

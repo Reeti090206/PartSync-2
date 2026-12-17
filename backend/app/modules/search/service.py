@@ -1,16 +1,18 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.modules.inventory.models import Inventory
-from app.modules.normalization.models import Part, PartAlias
+from app.modules.normalization.models import Part
 from app.modules.normalization.rules import (
     build_part_number_compact_key,
     normalize_alias_part_number,
     normalize_manufacturer,
     normalize_part_number,
+    normalize_search_query,
     strip_manufacturer_prefix,
+    tokenize_search_query,
 )
 from app.modules.organizations.models import Organization
 from app.modules.organizations.schemas import OrganizationPublic
@@ -21,7 +23,21 @@ from app.modules.search.schemas import (
     ExactMatchType,
     ExactPartSearchResult,
     MatchedInventoryListing,
+    PartSearchItem,
+    PartSearchResponse,
+    SearchConfig,
+    SearchMatchTier,
+    TextMatchSignal,
 )
+
+
+_TIER_PRIORITY_RANK: Dict[SearchMatchTier, int] = {
+    SearchMatchTier.CANONICAL_PART_NUMBER: 1,
+    SearchMatchTier.REGISTERED_ALIAS: 2,
+    SearchMatchTier.MANUFACTURER_QUALIFIED: 3,
+    SearchMatchTier.FULL_TEXT: 4,
+    SearchMatchTier.FUZZY: 5,
+}
 
 
 def _manufacturer_matches(
@@ -186,9 +202,7 @@ def _match_manufacturer_qualified_tier(
         if part_norm is None:
             continue
 
-        # Case A: Query has explicit manufacturer prefix matching Part.manufacturer
         query_stripped = strip_manufacturer_prefix(norm_pn, part.manufacturer)
-        # Case B: Canonical part number in DB has manufacturer prefix while query provided bare PN + manufacturer
         part_stripped = strip_manufacturer_prefix(part_norm, part.manufacturer)
 
         is_prefix_match = (
@@ -336,4 +350,319 @@ def find_exact_part_matches(
         is_ambiguous=is_ambiguous,
         explanation=summary_explanation,
         matches=candidates,
+    )
+
+
+def _compute_text_relevance(
+    row: repository.TextCandidateRow,
+    tier: SearchMatchTier,
+    config: SearchConfig,
+) -> float:
+    """Compute a simple bounded text relevance score for Checkpoint 4.4 ordering."""
+    if tier == SearchMatchTier.FULL_TEXT:
+        score = (
+            row.fts_rank * config.fts_weight
+            + row.manufacturer_similarity * config.manufacturer_weight
+            + row.alias_similarity * config.alias_weight
+        )
+        return round(score, 4)
+
+    score = (
+        row.name_similarity * config.name_similarity_weight
+        + row.part_number_similarity * config.part_number_similarity_weight
+        + row.manufacturer_similarity * config.manufacturer_weight
+        + row.alias_similarity * config.alias_weight
+        + row.description_similarity * config.description_weight
+    )
+    return round(score, 4)
+
+
+def _build_text_explanation(tier: SearchMatchTier, row: repository.TextCandidateRow) -> str:
+    fields_desc = ", ".join(row.matched_fields) if row.matched_fields else "text index"
+    if tier == SearchMatchTier.FULL_TEXT:
+        return (
+            f"Full-text match on '{row.part.canonical_part_number}' "
+            f"(matched fields: {fields_desc}; fts_rank={row.fts_rank:.3f})."
+        )
+    best_sim = max(
+        row.name_similarity,
+        row.part_number_similarity,
+        row.manufacturer_similarity,
+        row.description_similarity,
+        row.alias_similarity,
+    )
+    return (
+        f"Fuzzy trigram match on '{row.part.canonical_part_number}' "
+        f"(matched fields: {fields_desc}; max_similarity={best_sim:.3f})."
+    )
+
+
+def _exact_type_to_search_tier(match_type: ExactMatchType) -> SearchMatchTier:
+    if match_type == ExactMatchType.REGISTERED_ALIAS:
+        return SearchMatchTier.REGISTERED_ALIAS
+    if match_type == ExactMatchType.MANUFACTURER_QUALIFIED:
+        return SearchMatchTier.MANUFACTURER_QUALIFIED
+    return SearchMatchTier.CANONICAL_PART_NUMBER
+
+
+def search_parts(
+    db: Session,
+    query: Any,
+    *,
+    manufacturer: Any = None,
+    category: Optional[str] = None,
+    caller_org_id: Optional[UUID] = None,
+    in_stock_only: bool = True,
+    include_own_unverified: bool = False,
+    only_with_stock: bool = False,
+    page: int = 1,
+    page_size: int = 20,
+    config: Optional[SearchConfig] = None,
+) -> PartSearchResponse:
+    """Execute unified part discovery combining exact, full-text, and fuzzy matching.
+
+    Priority order:
+    1. Exact canonical part-number match
+    2. Exact registered alias match
+    3. Explicit manufacturer-qualified exact match
+    4. Full-text search (PostgreSQL tsvector / SQLite token fallback)
+    5. Fuzzy trigram search (PostgreSQL pg_trgm / SQLite trigram fallback)
+
+    Results are deduplicated by canonical `Part.id`, with exact matches always ranked above
+    full-text and fuzzy results.
+    """
+    cfg = config or SearchConfig()
+    safe_page = max(1, page)
+    safe_page_size = max(1, min(page_size, 100))
+
+    raw_query = query if isinstance(query, str) else None
+    norm_query = normalize_search_query(query)
+    norm_pn = normalize_part_number(query)
+    norm_mfg = normalize_manufacturer(manufacturer)
+    clean_category = category.strip() if isinstance(category, str) and category.strip() else None
+    dialect = repository.get_dialect_name(db)
+
+    if norm_query is None and norm_pn is None:
+        return PartSearchResponse(
+            query_original=raw_query,
+            query_normalized=None,
+            manufacturer_filter_normalized=norm_mfg,
+            category_filter=clean_category,
+            exact_match_found=False,
+            dialect_used=dialect,
+            items=[],
+            total=0,
+            page=safe_page,
+            page_size=safe_page_size,
+        )
+
+    seen_part_ids: Set[UUID] = set()
+    ordered_entries: List[Tuple[CanonicalPartSummary, SearchMatchTier, float, TextMatchSignal, str]] = []
+
+    # 1–3. Authoritative exact matching (never overridden by fuzzy)
+    exact_res = find_exact_part_matches(
+        db,
+        query,
+        manufacturer=manufacturer,
+        caller_org_id=caller_org_id,
+        in_stock_only=in_stock_only,
+        include_own_unverified=include_own_unverified,
+    )
+    for exact_candidate in exact_res.matches:
+        if clean_category and exact_candidate.part.category.lower() != clean_category.lower():
+            continue
+        seen_part_ids.add(exact_candidate.part.id)
+        tier = _exact_type_to_search_tier(exact_candidate.match_type)
+        ordered_entries.append(
+            (
+                exact_candidate.part,
+                tier,
+                1.0,
+                TextMatchSignal(matched_fields=[tier.value.lower()]),
+                exact_candidate.explanation,
+            )
+        )
+
+    exact_match_found = len(ordered_entries) > 0
+    is_pg = dialect == "postgresql"
+
+    # 4. Full-text search
+    if cfg.enable_fts and norm_query is not None:
+        if is_pg:
+            fts_rows = repository.fetch_full_text_candidates_pg(
+                db,
+                norm_query,
+                exclude_part_ids=seen_part_ids,
+                category=clean_category,
+                norm_mfg=norm_mfg,
+                limit=cfg.max_fts_candidates,
+            )
+        else:
+            tokens = tokenize_search_query(norm_query)
+            fts_rows = repository.fetch_full_text_candidates_sqlite(
+                db,
+                tokens,
+                exclude_part_ids=seen_part_ids,
+                category=clean_category,
+                norm_mfg=norm_mfg,
+                limit=cfg.max_fts_candidates,
+            )
+
+        scored_fts: List[Tuple[repository.TextCandidateRow, float]] = [
+            (row, _compute_text_relevance(row, SearchMatchTier.FULL_TEXT, cfg))
+            for row in fts_rows
+            if row.part.id not in seen_part_ids
+        ]
+        scored_fts.sort(key=lambda pair: (-pair[1], pair[0].part.canonical_part_number))
+
+        for row, score in scored_fts:
+            if row.part.id in seen_part_ids:
+                continue
+            seen_part_ids.add(row.part.id)
+            ordered_entries.append(
+                (
+                    _to_part_summary(row.part),
+                    SearchMatchTier.FULL_TEXT,
+                    score,
+                    TextMatchSignal(
+                        fts_rank=round(row.fts_rank, 4),
+                        manufacturer_similarity=round(row.manufacturer_similarity, 4),
+                        alias_similarity=round(row.alias_similarity, 4),
+                        matched_fields=list(row.matched_fields),
+                    ),
+                    _build_text_explanation(SearchMatchTier.FULL_TEXT, row),
+                )
+            )
+
+    # 5. Fuzzy trigram search
+    if cfg.enable_fuzzy and norm_query is not None:
+        pn_query = norm_pn or norm_query
+        if is_pg:
+            fuzzy_rows = repository.fetch_fuzzy_candidates_pg(
+                db,
+                norm_query,
+                pn_query,
+                trigram_threshold=cfg.trigram_threshold,
+                word_similarity_threshold=cfg.word_similarity_threshold,
+                exclude_part_ids=seen_part_ids,
+                category=clean_category,
+                norm_mfg=norm_mfg,
+                limit=cfg.max_fuzzy_candidates,
+            )
+        else:
+            fuzzy_rows = repository.fetch_fuzzy_candidates_sqlite(
+                db,
+                norm_query,
+                pn_query,
+                trigram_threshold=cfg.trigram_threshold,
+                word_similarity_threshold=cfg.word_similarity_threshold,
+                exclude_part_ids=seen_part_ids,
+                category=clean_category,
+                norm_mfg=norm_mfg,
+                limit=cfg.max_fuzzy_candidates,
+            )
+
+        scored_fuzzy: List[Tuple[repository.TextCandidateRow, float]] = []
+        for row in fuzzy_rows:
+            if row.part.id in seen_part_ids:
+                continue
+            best_signal = max(
+                row.name_similarity,
+                row.part_number_similarity,
+                row.manufacturer_similarity,
+                row.description_similarity,
+                row.alias_similarity,
+            )
+            if best_signal < cfg.min_fuzzy_score:
+                continue
+            score = _compute_text_relevance(row, SearchMatchTier.FUZZY, cfg)
+            scored_fuzzy.append((row, score))
+
+        scored_fuzzy.sort(key=lambda pair: (-pair[1], pair[0].part.canonical_part_number))
+
+        for row, score in scored_fuzzy:
+            if row.part.id in seen_part_ids:
+                continue
+            seen_part_ids.add(row.part.id)
+            ordered_entries.append(
+                (
+                    _to_part_summary(row.part),
+                    SearchMatchTier.FUZZY,
+                    score,
+                    TextMatchSignal(
+                        name_similarity=round(row.name_similarity, 4),
+                        part_number_similarity=round(row.part_number_similarity, 4),
+                        manufacturer_similarity=round(row.manufacturer_similarity, 4),
+                        description_similarity=round(row.description_similarity, 4),
+                        alias_similarity=round(row.alias_similarity, 4),
+                        matched_fields=list(row.matched_fields),
+                    ),
+                    _build_text_explanation(SearchMatchTier.FUZZY, row),
+                )
+            )
+
+    # Fetch visible inventory listings cleanly without N+1 queries
+    if only_with_stock:
+        all_part_ids = [entry[0].id for entry in ordered_entries]
+        visible_rows = repository.fetch_visible_inventory_for_parts(
+            db,
+            all_part_ids,
+            caller_org_id=caller_org_id,
+            in_stock_only=True,
+            include_own_unverified=include_own_unverified,
+        )
+        listings_by_part: Dict[UUID, List[MatchedInventoryListing]] = {}
+        for inv, org in visible_rows:
+            listings_by_part.setdefault(inv.part_id, []).append(
+                _to_inventory_listing(inv, org, caller_org_id)
+            )
+        ordered_entries = [entry for entry in ordered_entries if listings_by_part.get(entry[0].id)]
+    else:
+        listings_by_part = {}
+
+    total = len(ordered_entries)
+    offset = (safe_page - 1) * safe_page_size
+    page_entries = ordered_entries[offset : offset + safe_page_size]
+
+    if not only_with_stock and page_entries:
+        page_part_ids = [entry[0].id for entry in page_entries]
+        visible_rows = repository.fetch_visible_inventory_for_parts(
+            db,
+            page_part_ids,
+            caller_org_id=caller_org_id,
+            in_stock_only=in_stock_only,
+            include_own_unverified=include_own_unverified,
+        )
+        for inv, org in visible_rows:
+            listings_by_part.setdefault(inv.part_id, []).append(
+                _to_inventory_listing(inv, org, caller_org_id)
+            )
+
+    items: List[PartSearchItem] = []
+    for part_summary, tier, score, signals, explanation in page_entries:
+        part_listings = listings_by_part.get(part_summary.id, [])
+        items.append(
+            PartSearchItem(
+                part=part_summary,
+                match_tier=tier,
+                priority_rank=_TIER_PRIORITY_RANK[tier],
+                relevance_score=score,
+                text_signals=signals,
+                explanation=explanation,
+                inventory_listings=part_listings,
+                total_free_quantity=sum(listing.free_quantity for listing in part_listings),
+            )
+        )
+
+    return PartSearchResponse(
+        query_original=raw_query,
+        query_normalized=norm_query,
+        manufacturer_filter_normalized=norm_mfg,
+        category_filter=clean_category,
+        exact_match_found=exact_match_found,
+        dialect_used=dialect,
+        items=items,
+        total=total,
+        page=safe_page,
+        page_size=safe_page_size,
     )
