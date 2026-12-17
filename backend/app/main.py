@@ -14,10 +14,22 @@ def create_app() -> FastAPI:
     """Create and configure the PartSync FastAPI modular monolith."""
     settings = get_settings()
 
+    openapi_tags = [
+        {"name": "System", "description": "Service liveness and PostgreSQL/PostGIS health checks."},
+        {"name": "Authentication", "description": "User registration, JWT login, and authenticated profile endpoints."},
+        {"name": "Organizations", "description": "Organization registration, visibility, updates, and admin verification."},
+        {"name": "Inventory", "description": "Organization-isolated manual inventory CRUD and stock verification."},
+    ]
+
     application = FastAPI(
         title=settings.APP_NAME,
-        version="0.1.0",
-        description="PartSync — Industrial Spare Parts Intelligence Network",
+        version="0.2.0",
+        description=(
+            "PartSync — Industrial Spare Parts Intelligence Network (Modular Monolith API). "
+            "Supports organization registration, JWT authentication, RBAC + cross-organization isolation, "
+            "and manual inventory management with stock verification."
+        ),
+        openapi_tags=openapi_tags,
     )
 
     @application.exception_handler(AppException)

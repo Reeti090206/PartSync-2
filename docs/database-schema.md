@@ -147,13 +147,14 @@ Organization-specific stock listings referencing canonical `parts`.
 | `organization_id` | `UUID` | `NOT NULL, FK -> organizations(id) ON DELETE CASCADE` | |
 | `part_id` | `UUID` | `NOT NULL, FK -> parts(id) ON DELETE RESTRICT` | |
 | `original_part_number` | `VARCHAR(120)` | `NULL` | As uploaded by org |
-| `original_description` | `TEXT` | `NOT NULL` | Preserved raw description from Excel/CSV |
+| `original_name` | `TEXT` | `NOT NULL` | Preserved raw description/name from manual entry or import |
 | `condition` | `VARCHAR(30)` | `NOT NULL, DEFAULT 'NEW', CHECK (condition IN ('NEW','REFURBISHED','SURPLUS_UNUSED','USED_TESTED'))` | |
-| `quantity_available` | `INTEGER` | `NOT NULL, CHECK (quantity_available >= 0)` | Total physical stock listed |
-| `quantity_reserved` | `INTEGER` | `NOT NULL, DEFAULT 0, CHECK (quantity_reserved >= 0 AND quantity_reserved <= quantity_available)` | Prevents over-reservation at DB level |
+| `available_quantity` | `INTEGER` | `NOT NULL, CHECK (available_quantity >= 0)` | Total physical stock listed |
+| `reserved_quantity` | `INTEGER` | `NOT NULL, DEFAULT 0, CHECK (reserved_quantity >= 0 AND reserved_quantity <= available_quantity)` | Prevents over-reservation at DB level |
 | `unit_price` | `NUMERIC(12, 2)` | `NULL, CHECK (unit_price IS NULL OR unit_price >= 0)` | |
 | `currency` | `VARCHAR(3)` | `NOT NULL, DEFAULT 'INR'` | |
 | `warehouse_location` | `VARCHAR(120)` | `NULL` | Optional bin/rack/bay label |
+| `verification_status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'VERIFIED', CHECK (verification_status IN ('PENDING','VERIFIED','FLAGGED'))` | Inventory listing verification state |
 | `last_verified_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | Stock freshness indicator |
 | `import_id` | `UUID` | `NULL, FK -> inventory_imports(id) ON DELETE SET NULL` | |
 | `is_synthetic` | `BOOLEAN` | `NOT NULL, DEFAULT false` | |
@@ -164,7 +165,7 @@ Organization-specific stock listings referencing canonical `parts`.
 - `uq_inventory_org_part_cond` (`UNIQUE (organization_id, part_id, condition)`)
 - `idx_inventory_part_id` (`BTREE (part_id)`)
 - `idx_inventory_org_id` (`BTREE (organization_id)`)
-- `idx_inventory_available` (`BTREE (part_id) WHERE (quantity_available - quantity_reserved) > 0`)
+- `idx_inventory_available_stock` (`BTREE (part_id) WHERE (available_quantity - reserved_quantity) > 0`)
 
 ---
 

@@ -37,44 +37,23 @@
 ---
 
 ## 3. Authentication Module (Dev 1)
+> Endpoints are mounted under both `/api/auth/*` and `/api/v1/auth/*`.
 
-### `POST /api/v1/auth/register`
-- **Purpose:** Register a new organization and its initial `ORG_ADMIN` user. New organizations start with `verification_status = "PENDING"`.
-- **Auth:** Public.
-- **Request:**
-  ```json
-  {
-    "organization": {
-      "name": "Factory Alpha",
-      "org_type": "FACTORY",
-      "address": "Sector 4, MIHAN SEZ",
-      "city": "Nagpur",
-      "state": "Maharashtra",
-      "country": "India",
-      "postal_code": "441108",
-      "latitude": 21.0583,
-      "longitude": 79.0485,
-      "contact_email": "ops@factoryalpha.example",
-      "contact_phone": "+91-712-1111111"
-    },
-    "user": {
-      "email": "aarav@factoryalpha.example",
-      "password": "StrongPassword!123",
-      "full_name": "Aarav Deshmukh"
-    }
-  }
-  ```
+### `POST /api/auth/register` (and `/api/v1/auth/register`)
+- **Purpose:** Register a user (`ORG_USER`/`member` or `ORG_ADMIN`/`owner`) under an existing `organization_id`.
+- **Auth:** Public (`NETWORK_ADMIN`/`admin` rejected).
+- **Request:** `{ "organization_id": "uuid", "email": "string", "password": "string", "full_name": "string", "role": "ORG_USER" }`
 - **Response (`201 Created`):** `{ "access_token": "jwt...", "token_type": "bearer", "user": UserProfile }`
-- **Errors:** `409 Conflict` (`EMAIL_EXISTS`), `422 Unprocessable Entity` (validation).
+- **Errors:** `404 Not Found` (`ORGANIZATION_NOT_FOUND`), `409 Conflict` (`EMAIL_EXISTS`), `422 Unprocessable Entity`.
 
-### `POST /api/v1/auth/login`
+### `POST /api/auth/login` (and `/api/v1/auth/login`)
 - **Purpose:** Authenticate user and issue JWT.
 - **Auth:** Public.
 - **Request:** `{"email": "string", "password": "string"}`
 - **Response (`200 OK`):** `{ "access_token": "jwt...", "token_type": "bearer", "user": UserProfile }`
 - **Errors:** `401 Unauthorized` (`INVALID_CREDENTIALS`), `403 Forbidden` (`USER_INACTIVE`).
 
-### `GET /api/v1/auth/me`
+### `GET /api/auth/me` (and `/api/v1/auth/me`)
 - **Purpose:** Fetch current authenticated user & organization profile.
 - **Auth:** Authenticated (`ORG_USER`, `ORG_ADMIN`, `NETWORK_ADMIN`).
 - **Response (`200 OK`):** `UserProfile`
