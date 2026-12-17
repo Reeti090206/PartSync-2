@@ -67,8 +67,6 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           label: "Import Stock",
           icon: FileSpreadsheet,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         },
         {
           href: "/reservations",
@@ -95,8 +93,6 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           label: "Import Stock",
           icon: FileSpreadsheet,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         },
         {
           href: "/requests",

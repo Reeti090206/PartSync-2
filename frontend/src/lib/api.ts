@@ -2,6 +2,16 @@ import { clearStoredToken, getStoredToken } from "@/lib/auth";
 import type {
   ApiErrorBody,
   HealthResponse,
+  ImportColumnMappingUpdateRequest,
+  ImportExecuteRequest,
+  ImportJobSummary,
+  ImportMatchStatus,
+  ImportPreviewResponse,
+  ImportQuantityMode,
+  ImportRowPreview,
+  ImportRowReviewRequest,
+  ImportRowValidationStatus,
+  ImportWorkflowStatus,
   OrganizationCreateRequest,
   OrganizationDetail,
   OrganizationPublic,
@@ -299,5 +309,133 @@ export const api = {
         `/admin/organizations/${orgId}/verification-logs`,
         { method: "GET" }
       ),
+  },
+
+  imports: {
+    downloadTemplate: async (): Promise<Blob> => {
+      const baseUrl = getApiBaseUrl();
+      const token = getStoredToken();
+      const res = await fetch(`${baseUrl}/imports/template`, {
+        method: "GET",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new ApiError({
+          status: res.status,
+          code: `HTTP_${res.status}`,
+          message: "Failed to download CSV sample template.",
+        });
+      }
+      return res.blob();
+    },
+
+    upload: (
+      file: File,
+      options?: {
+        quantity_mode?: ImportQuantityMode;
+        column_mapping?: Record<string, string>;
+        is_synthetic?: boolean;
+      }
+    ) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (options?.quantity_mode) {
+        formData.append("quantity_mode", options.quantity_mode);
+      }
+      if (options?.column_mapping) {
+        formData.append("column_mapping", JSON.stringify(options.column_mapping));
+      }
+      if (options?.is_synthetic !== undefined) {
+        formData.append("is_synthetic", String(options.is_synthetic));
+      }
+      return apiRequest<ImportJobSummary>("/imports/upload", {
+        method: "POST",
+        body: formData,
+      });
+    },
+
+    list: (params?: {
+      workflow_status?: ImportWorkflowStatus;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.workflow_status) {
+        search.set("workflow_status", params.workflow_status);
+      }
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<PaginatedResponse<ImportJobSummary>>(
+        `/imports${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    getJob: (importId: string) =>
+      apiRequest<ImportJobSummary>(`/imports/${importId}`, {
+        method: "GET",
+      }),
+
+    updateMapping: (
+      importId: string,
+      payload: ImportColumnMappingUpdateRequest
+    ) =>
+      apiRequest<ImportJobSummary>(`/imports/${importId}/mapping`, {
+        method: "PUT",
+        body: payload,
+      }),
+
+    preview: (
+      importId: string,
+      params?: {
+        validation_status?: ImportRowValidationStatus;
+        match_status?: ImportMatchStatus;
+        page?: number;
+        page_size?: number;
+      }
+    ) => {
+      const search = new URLSearchParams();
+      if (params?.validation_status) {
+        search.set("validation_status", params.validation_status);
+      }
+      if (params?.match_status) {
+        search.set("match_status", params.match_status);
+      }
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<ImportPreviewResponse>(
+        `/imports/${importId}/preview${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    reviewRow: (
+      importId: string,
+      rowId: string,
+      payload: ImportRowReviewRequest
+    ) =>
+      apiRequest<ImportRowPreview>(`/imports/${importId}/rows/${rowId}`, {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    approve: (importId: string) =>
+      apiRequest<ImportJobSummary>(`/imports/${importId}/approve`, {
+        method: "POST",
+      }),
+
+    execute: (importId: string, payload?: ImportExecuteRequest) =>
+      apiRequest<ImportJobSummary>(`/imports/${importId}/execute`, {
+        method: "POST",
+        body: payload ?? {},
+      }),
+
+    cancel: (importId: string) =>
+      apiRequest<ImportJobSummary>(`/imports/${importId}/cancel`, {
+        method: "POST",
+      }),
   },
 };
