@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import { AuthProvider } from "@/components/auth/auth-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "PartSync — Industrial Spare Parts Intelligence Network",
-  description: "Shared industrial spare-parts discovery, normalization, and procurement network.",
+  description:
+    "Shared industrial spare-parts discovery, normalization, and procurement network.",
 };
 
 export default function RootLayout({
@@ -13,7 +15,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="font-sans antialiased">{children}</body>
+      <body className="font-sans antialiased">
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }
