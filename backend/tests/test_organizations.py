@@ -13,6 +13,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.security import create_access_token
 from app.db.enums import OrgType, UserRole, VerificationStatus
 from app.db.session import get_db
 from app.main import app
@@ -199,24 +200,55 @@ def test_visibility_and_admin_verification_workflow(
     assert client.get(f"/api/v1/organizations/{org_id}").status_code == 403
 
     # Owning org member can view full private detail even while PENDING
+    member_id = uuid4()
+    with SessionMaker() as db:
+        db.add(
+            User(
+                id=member_id,
+                organization_id=UUID(org_id),
+                email="member@factorybeta.example",
+                password_hash="hashed",
+                full_name="Beta Member",
+                role=UserRole.ORG_USER,
+            )
+        )
+        db.commit()
+
+    member_token = create_access_token(member_id, UUID(org_id), UserRole.ORG_USER.value)
     owner_res = client.get(
         f"/api/v1/organizations/{org_id}",
-        headers={"X-User-Role": "ORG_USER", "X-Organization-Id": org_id},
+        headers={"Authorization": f"Bearer {member_token}"},
     )
     assert owner_res.status_code == 200
     assert "contact_email" in owner_res.json()
     assert "address" in owner_res.json()
 
     # Non-admin cannot verify
+    org_admin_id = uuid4()
+    with SessionMaker() as db:
+        db.add(
+            User(
+                id=org_admin_id,
+                organization_id=UUID(org_id),
+                email="owner@factorybeta.example",
+                password_hash="hashed",
+                full_name="Beta Owner",
+                role=UserRole.ORG_ADMIN,
+            )
+        )
+        db.commit()
+
+    org_admin_token = create_access_token(org_admin_id, UUID(org_id), UserRole.ORG_ADMIN.value)
     non_admin_verify = client.post(
         f"/api/v1/admin/organizations/{org_id}/verify",
         json={"new_status": "VERIFIED", "reason": "Self verify attempt"},
-        headers={"X-User-Role": "ORG_ADMIN", "X-Organization-Id": org_id},
+        headers={"Authorization": f"Bearer {org_admin_token}"},
     )
     assert non_admin_verify.status_code == 403
 
     # NETWORK_ADMIN verifies organization
-    admin_headers = {"X-User-Role": "NETWORK_ADMIN", "X-User-Id": str(admin_id)}
+    admin_token = create_access_token(admin_id, admin_id, UserRole.NETWORK_ADMIN.value)
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
     verify_res = client.post(
         f"/api/v1/admin/organizations/{org_id}/verify",
         json={"new_status": "VERIFIED", "reason": "Documents verified"},
@@ -249,10 +281,65 @@ def test_visibility_and_admin_verification_workflow(
 def test_list_and_update_authorization_rules(
     org_client: tuple[TestClient, sessionmaker[Session]],
 ) -> None:
-    client, _ = org_client
+    client, SessionMaker = org_client
 
     reg = client.post("/api/v1/organizations", json=_sample_org_payload(name="Butibori Spares", org_type="supplier"))
     org_id = reg.json()["id"]
+
+    # Seed users for JWT auth
+    net_admin_id = uuid4()
+    member_id = uuid4()
+    owner_id = uuid4()
+    with SessionMaker() as db:
+        admin_org = Organization(
+            id=uuid4(),
+            name="Admin HQ",
+            org_type=OrgType.ADMIN,
+            verification_status=VerificationStatus.VERIFIED,
+            address="HQ",
+            city="Nagpur",
+            state="Maharashtra",
+            latitude=21.14,
+            longitude=79.08,
+            location="POINT(79.08 21.14)",
+            contact_email="hq@partsync.example",
+        )
+        db.add(admin_org)
+        db.add(
+            User(
+                id=net_admin_id,
+                organization_id=admin_org.id,
+                email="netadmin2@partsync.example",
+                password_hash="hashed",
+                full_name="Net Admin",
+                role=UserRole.NETWORK_ADMIN,
+            )
+        )
+        db.add(
+            User(
+                id=member_id,
+                organization_id=UUID(org_id),
+                email="member@butibori.example",
+                password_hash="hashed",
+                full_name="Member",
+                role=UserRole.ORG_USER,
+            )
+        )
+        db.add(
+            User(
+                id=owner_id,
+                organization_id=UUID(org_id),
+                email="owner@butibori.example",
+                password_hash="hashed",
+                full_name="Owner",
+                role=UserRole.ORG_ADMIN,
+            )
+        )
+        db.commit()
+
+    net_admin_token = create_access_token(net_admin_id, UUID(org_id), UserRole.NETWORK_ADMIN.value)
+    member_token = create_access_token(member_id, UUID(org_id), UserRole.ORG_USER.value)
+    owner_token = create_access_token(owner_id, UUID(org_id), UserRole.ORG_ADMIN.value)
 
     # Anonymous listing cannot filter PENDING
     assert client.get("/api/v1/organizations?verification_status=PENDING").status_code == 403
@@ -260,7 +347,7 @@ def test_list_and_update_authorization_rules(
     # NETWORK_ADMIN can filter PENDING
     admin_list = client.get(
         "/api/v1/organizations?verification_status=PENDING&city=nagpur",
-        headers={"X-User-Role": "NETWORK_ADMIN"},
+        headers={"Authorization": f"Bearer {net_admin_token}"},
     )
     assert admin_list.status_code == 200
     assert admin_list.json()["total"] == 1
@@ -268,21 +355,21 @@ def test_list_and_update_authorization_rules(
     # Unauthenticated update -> 401
     assert client.patch(f"/api/v1/organizations/{org_id}", json={"city": "Pune"}).status_code == 401
 
-    # ORG_USER cannot update -> 403
+    # ORG_USER (member) cannot update -> 403
     assert (
         client.patch(
             f"/api/v1/organizations/{org_id}",
             json={"city": "Pune"},
-            headers={"X-User-Role": "ORG_USER", "X-Organization-Id": org_id},
+            headers={"Authorization": f"Bearer {member_token}"},
         ).status_code
         == 403
     )
 
-    # Owning ORG_ADMIN can update via /me
+    # Owning ORG_ADMIN (owner) can update via /me
     upd = client.patch(
         "/api/v1/organizations/me",
         json={"address": "Plot B-22, Butibori MIDC", "latitude": 20.9312, "longitude": 78.9951},
-        headers={"X-User-Role": "ORG_ADMIN", "X-Organization-Id": org_id},
+        headers={"Authorization": f"Bearer {owner_token}"},
     )
     assert upd.status_code == 200
     assert upd.json()["address"] == "Plot B-22, Butibori MIDC"

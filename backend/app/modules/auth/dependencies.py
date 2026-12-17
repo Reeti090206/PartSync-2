@@ -60,6 +60,18 @@ def get_current_user(
     return user
 
 
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Return authenticated User if Bearer token is provided, or None if unauthenticated.
+    Rejects malformed, invalid, or expired tokens with 401.
+    """
+    if credentials is None:
+        return None
+    return get_current_user(credentials=credentials, db=db)
+
+
 def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:
     """Dependency factory enforcing one of the specified user roles."""
 
@@ -73,3 +85,10 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:
         return current_user
 
     return _check_role
+
+
+require_owner = require_roles(UserRole.ORG_ADMIN, UserRole.NETWORK_ADMIN)
+require_member_or_above = require_roles(
+    UserRole.ORG_USER, UserRole.ORG_ADMIN, UserRole.NETWORK_ADMIN
+)
+require_network_admin = require_roles(UserRole.NETWORK_ADMIN)

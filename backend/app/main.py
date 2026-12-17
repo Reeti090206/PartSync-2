@@ -6,6 +6,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.db.session import check_database_health
 from app.modules.auth.router import router as auth_router
+from app.modules.inventory.router import router as inventory_router
 from app.modules.organizations.router import router as organizations_router
 
 
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
 
     application.include_router(auth_router)
     application.include_router(organizations_router)
+    application.include_router(inventory_router)
 
     return application
 

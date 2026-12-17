@@ -38,12 +38,25 @@ class UserRegisterRequest(BaseModel):
             raise ValueError("Password must contain at least one letter and one digit.")
         return value
 
-    @field_validator("role")
+    @field_validator("role", mode="before")
     @classmethod
-    def validate_self_registerable_role(cls, value: UserRole) -> UserRole:
-        if value not in SELF_REGISTERABLE_ROLES:
-            raise ValueError("role must be ORG_USER or ORG_ADMIN.")
-        return value
+    def normalize_role_alias(cls, value: object) -> UserRole:
+        if isinstance(value, UserRole):
+            parsed = value
+        elif isinstance(value, str):
+            raw = value.strip().upper()
+            alias_map = {
+                "MEMBER": UserRole.ORG_USER,
+                "OWNER": UserRole.ORG_ADMIN,
+                "ADMIN": UserRole.NETWORK_ADMIN,
+            }
+            parsed = alias_map.get(raw) or UserRole(raw)
+        else:
+            raise ValueError("role must be member (ORG_USER) or owner (ORG_ADMIN).")
+
+        if parsed not in SELF_REGISTERABLE_ROLES:
+            raise ValueError("role must be ORG_USER (member) or ORG_ADMIN (owner).")
+        return parsed
 
 
 class UserLoginRequest(BaseModel):

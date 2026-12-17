@@ -2,15 +2,16 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import UUID
 
-from fastapi import Header, status
+from fastapi import Depends
 
-from app.core.exceptions import AppException
 from app.db.enums import UserRole
+from app.modules.auth.dependencies import get_optional_current_user
+from app.modules.auth.models import User
 
 
 @dataclass(frozen=True)
 class CallerContext:
-    """Temporary Checkpoint 2.4 caller context (replaced by JWT get_current_user in Phase 3)."""
+    """Verified caller context derived strictly from JWT authentication."""
 
     role: Optional[UserRole] = None
     organization_id: Optional[UUID] = None
@@ -26,43 +27,13 @@ class CallerContext:
 
 
 def get_caller_context(
-    x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
-    x_organization_id: Optional[str] = Header(default=None, alias="X-Organization-Id"),
-    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ) -> CallerContext:
-    """Parse optional caller context headers for role-based authorization."""
-    role: Optional[UserRole] = None
-    org_id: Optional[UUID] = None
-    user_id: Optional[UUID] = None
-
-    if x_user_role:
-        try:
-            role = UserRole(x_user_role.strip().upper())
-        except ValueError as exc:
-            raise AppException(
-                status.HTTP_401_UNAUTHORIZED,
-                "INVALID_AUTH_CONTEXT",
-                "Invalid X-User-Role header.",
-            ) from exc
-
-    if x_organization_id:
-        try:
-            org_id = UUID(x_organization_id.strip())
-        except ValueError as exc:
-            raise AppException(
-                status.HTTP_400_BAD_REQUEST,
-                "INVALID_ORGANIZATION_ID",
-                "Invalid X-Organization-Id header.",
-            ) from exc
-
-    if x_user_id:
-        try:
-            user_id = UUID(x_user_id.strip())
-        except ValueError as exc:
-            raise AppException(
-                status.HTTP_400_BAD_REQUEST,
-                "INVALID_USER_ID",
-                "Invalid X-User-Id header.",
-            ) from exc
-
-    return CallerContext(role=role, organization_id=org_id, user_id=user_id)
+    """Build CallerContext strictly from the verified JWT user (or anonymous if unauthenticated)."""
+    if current_user is None:
+        return CallerContext()
+    return CallerContext(
+        role=current_user.role,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+    )
