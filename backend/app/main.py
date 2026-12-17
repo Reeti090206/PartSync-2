@@ -1,8 +1,9 @@
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
+from app.core.exceptions import AppException
 from app.db.session import check_database_health
 
 
@@ -15,6 +16,10 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="PartSync — Industrial Spare Parts Intelligence Network",
     )
+
+    @application.exception_handler(AppException)
+    def app_exception_handler(_request: Request, exc: AppException) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content=exc.detail)
 
     application.add_middleware(
         CORSMiddleware,
