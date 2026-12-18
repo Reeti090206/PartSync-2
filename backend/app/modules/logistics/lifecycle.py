@@ -32,6 +32,7 @@ from app.modules.logistics.models import (
     ShipmentMilestone,
     ShipmentTrackingEvent,
 )
+from app.modules.logistics.notification_helpers import notify_shipment_event
 from app.modules.logistics.schemas import ShipmentResponse, ShipmentStatusUpdateRequest
 from app.modules.logistics.shipment_service import (
     _execute_dispatch_in_tx,
@@ -285,6 +286,27 @@ def transition_shipment_status(
         summary=f"Shipment {shipment.shipment_number}: {std_ev.description}",
         metadata={"shipment_id": str(shipment.id)},
     )
+
+    recipient_orgs = []
+    if is_supplier and not is_admin:
+        recipient_orgs = [shipment.buyer_organization_id]
+    elif is_buyer and not is_admin:
+        recipient_orgs = [shipment.supplier_organization_id]
+    else:
+        recipient_orgs = [shipment.buyer_organization_id, shipment.supplier_organization_id]
+    if payload.target_status == ShipmentStatus.DELIVERED:
+        recipient_orgs = list(dict.fromkeys([shipment.buyer_organization_id, shipment.supplier_organization_id]))
+
+    status_label = payload.target_status.value.replace("_", " ").title()
+    for target_org_id in recipient_orgs:
+        notify_shipment_event(
+            db,
+            organization_id=target_org_id,
+            shipment_id=shipment.id,
+            notification_type=f"SHIPMENT_{payload.target_status.value}",
+            title=f"Shipment {shipment.shipment_number}: {status_label}",
+            message=std_ev.description,
+        )
 
     db.commit()
     reloaded = _load_shipment_with_access(db, shipment.id, caller)

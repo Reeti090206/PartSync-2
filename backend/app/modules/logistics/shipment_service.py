@@ -33,6 +33,7 @@ from app.modules.logistics.models import (
     ShipmentMilestone,
     ShipmentTrackingEvent,
 )
+from app.modules.logistics.notification_helpers import notify_shipment_event
 from app.modules.logistics.schemas import (
     BackorderCancelRequest,
     DeliveryConfirmationResponse,
@@ -543,6 +544,14 @@ def _execute_dispatch_in_tx(
         summary=f"Dispatched shipment {shipment.shipment_number} (Tracking: {shipment.tracking_number}).",
         metadata={"shipment_id": str(shipment.id), "tracking_number": shipment.tracking_number},
     )
+    notify_shipment_event(
+        db,
+        organization_id=shipment.buyer_organization_id,
+        shipment_id=shipment.id,
+        notification_type="SHIPMENT_DISPATCHED",
+        title=f"Shipment {shipment.shipment_number} Dispatched",
+        message=f"Shipment {shipment.shipment_number} has been dispatched via {shipment.carrier_name or shipment.carrier_code} (Tracking: {shipment.tracking_number}).",
+    )
 
 
 def create_shipment(
@@ -722,6 +731,14 @@ def create_shipment(
         new_status=ShipmentStatus.CREATED.value,
         summary=f"Created shipment {shipment.shipment_number} against {po.order_number}.",
         metadata={"shipment_id": str(shipment.id), "tracking_number": shipment.tracking_number},
+    )
+    notify_shipment_event(
+        db,
+        organization_id=shipment.buyer_organization_id,
+        shipment_id=shipment.id,
+        notification_type="SHIPMENT_CREATED",
+        title=f"Shipment {shipment.shipment_number} Created",
+        message=f"Supplier created shipment {shipment.shipment_number} (Tracking: {shipment.tracking_number}) for Purchase Order {po.order_number}.",
     )
 
     db.flush()

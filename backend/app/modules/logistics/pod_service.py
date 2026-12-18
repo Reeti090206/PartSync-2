@@ -18,6 +18,7 @@ from app.modules.logistics.models import (
     ShipmentMilestone,
     ShipmentTrackingEvent,
 )
+from app.modules.logistics.notification_helpers import notify_shipment_event
 from app.modules.logistics.schemas import (
     DeliveryConfirmRequest,
     DeliveryConfirmationResponse,
@@ -186,6 +187,22 @@ def confirm_delivery(
         new_status=ShipmentStatus.DELIVERED.value,
         summary=f"Proof of Delivery recorded for {shipment.shipment_number} (Recipient: {payload.recipient_name.strip()}).",
         metadata={"shipment_id": str(shipment.id), "verified_condition": payload.verified_condition},
+    )
+    notify_shipment_event(
+        db,
+        organization_id=shipment.supplier_organization_id,
+        shipment_id=shipment.id,
+        notification_type="SHIPMENT_POD_CONFIRMED",
+        title=f"Delivery Confirmed for {shipment.shipment_number}",
+        message=f"Buyer confirmed Proof of Delivery (Recipient: {payload.recipient_name.strip()}) for shipment {shipment.shipment_number}.",
+    )
+    notify_shipment_event(
+        db,
+        organization_id=shipment.buyer_organization_id,
+        shipment_id=shipment.id,
+        notification_type="SHIPMENT_DELIVERED",
+        title=f"Shipment {shipment.shipment_number} Delivered",
+        message=f"Delivery confirmed for shipment {shipment.shipment_number} (Recipient: {payload.recipient_name.strip()}).",
     )
 
     db.commit()
