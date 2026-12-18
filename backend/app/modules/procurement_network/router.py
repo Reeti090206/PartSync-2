@@ -1,0 +1,169 @@
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.db.enums import RFQStatus
+from app.db.session import get_db
+from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.models import User
+from app.modules.organizations.dependencies import CallerContext
+from app.modules.procurement_network import rfq_service
+from app.modules.procurement_network.schemas import (
+    RFQActionNoteRequest,
+    RFQCreateRequest,
+    RFQListResponse,
+    RFQResponse,
+)
+
+router = APIRouter(tags=["Procurement Network"])
+
+
+def _require_caller(current_user: User = Depends(get_current_user)) -> CallerContext:
+    return CallerContext(
+        role=current_user.role,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+    )
+
+
+@router.post(
+    "/api/v1/rfqs",
+    response_model=RFQResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a draft or sent RFQ targeting verified suppliers",
+)
+@router.post(
+    "/api/rfqs",
+    response_model=RFQResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+def create_rfq(
+    payload: RFQCreateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.create_rfq(db, payload, caller)
+
+
+@router.get(
+    "/api/v1/rfqs",
+    response_model=RFQListResponse,
+    summary="List RFQs for caller's organization (buyer sent or supplier received)",
+)
+@router.get(
+    "/api/rfqs",
+    response_model=RFQListResponse,
+    include_in_schema=False,
+)
+def list_rfqs(
+    role_view: str = Query(default="all", pattern="^(all|buyer|supplier)$"),
+    status_filter: Optional[RFQStatus] = Query(default=None, alias="status"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQListResponse:
+    return rfq_service.list_rfqs(
+        db,
+        caller,
+        role_view=role_view,
+        status_filter=status_filter,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/api/v1/rfqs/{rfq_id}",
+    response_model=RFQResponse,
+    summary="Get RFQ details and audit history",
+)
+@router.get(
+    "/api/rfqs/{rfq_id}",
+    response_model=RFQResponse,
+    include_in_schema=False,
+)
+def get_rfq(
+    rfq_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.get_rfq_detail(db, rfq_id, caller)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/send",
+    response_model=RFQResponse,
+    summary="Send a DRAFT RFQ to targeted verified suppliers",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/send",
+    response_model=RFQResponse,
+    include_in_schema=False,
+)
+def send_rfq(
+    rfq_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.send_rfq(db, rfq_id, caller)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/cancel",
+    response_model=RFQResponse,
+    summary="Cancel an open or draft RFQ",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/cancel",
+    response_model=RFQResponse,
+    include_in_schema=False,
+)
+def cancel_rfq(
+    rfq_id: UUID,
+    payload: Optional[RFQActionNoteRequest] = None,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.cancel_rfq(db, rfq_id, caller, payload)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/close",
+    response_model=RFQResponse,
+    summary="Close an open RFQ to new responses",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/close",
+    response_model=RFQResponse,
+    include_in_schema=False,
+)
+def close_rfq(
+    rfq_id: UUID,
+    payload: Optional[RFQActionNoteRequest] = None,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.close_rfq(db, rfq_id, caller, payload)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/decline",
+    response_model=RFQResponse,
+    summary="Decline an RFQ as a targeted supplier",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/decline",
+    response_model=RFQResponse,
+    include_in_schema=False,
+)
+def decline_rfq(
+    rfq_id: UUID,
+    payload: Optional[RFQActionNoteRequest] = None,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> RFQResponse:
+    return rfq_service.decline_rfq_as_supplier(db, rfq_id, caller, payload)

@@ -13,6 +13,11 @@ from app.modules.procurement.models import (
     SupplierOffer,
     Transaction,
 )
+from app.modules.procurement_network.models import (
+    ProcurementEvent,
+    RFQ,
+    RFQTarget,
+)
 
 __all__ = [
     "Base",
@@ -29,4 +34,7 @@ __all__ = [
     "Reservation",
     "Transaction",
     "Notification",
+    "RFQ",
+    "RFQTarget",
+    "ProcurementEvent",
 ]

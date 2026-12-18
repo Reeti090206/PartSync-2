@@ -42,6 +42,9 @@ EXPECTED_TABLES = {
     "transactions",
     "verification_logs",
     "notifications",
+    "rfqs",
+    "rfq_targets",
+    "procurement_events",
 }
 
 
