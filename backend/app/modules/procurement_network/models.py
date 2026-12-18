@@ -527,5 +527,5 @@ class PurchaseOrderItem(UUIDPrimaryKeyMixin, Base):
 
     @property
     def outstanding_quantity(self) -> int:
-        active_committed = max(0, self.allocated_quantity + self.shipped_quantity)
+        active_committed = max(0, self.allocated_quantity + self.shipped_quantity - self.returned_quantity)
         return max(0, self.ordered_quantity - self.cancelled_quantity - active_committed)

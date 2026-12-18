@@ -34,6 +34,7 @@ from app.modules.logistics.models import (
     ShipmentTrackingEvent,
 )
 from app.modules.logistics.schemas import (
+    BackorderCancelRequest,
     DeliveryConfirmationResponse,
     DeliveryExceptionResponse,
     EligiblePurchaseOrderListResponse,
@@ -299,6 +300,7 @@ def build_po_fulfilment_summary(db: Session, po: PurchaseOrder) -> PurchaseOrder
     pct = min(100.0, round((total_delivered / effective_ordered) * 100.0, 2))
     is_fully = total_delivered >= max(0, total_ordered - total_cancelled) and total_ordered > total_cancelled
     is_partial = not is_fully and (total_delivered > 0 or total_shipped > 0 or total_allocated > 0)
+    is_backordered = total_outstanding > 0 and (total_shipped > 0 or total_delivered > 0 or total_allocated > 0)
 
     return PurchaseOrderFulfilmentResponse(
         purchase_order_id=po.id,
@@ -316,12 +318,89 @@ def build_po_fulfilment_summary(db: Session, po: PurchaseOrder) -> PurchaseOrder
         total_cancelled_quantity=total_cancelled,
         total_returned_quantity=total_returned,
         total_outstanding_quantity=total_outstanding,
+        backordered_quantity=total_outstanding if is_backordered else 0,
+        is_backordered=is_backordered,
         fulfilment_percentage=pct,
         is_partially_fulfilled=is_partial,
         is_fully_fulfilled=is_fully,
         items=[PurchaseOrderItemResponse.model_validate(i) for i in items],
         shipments=[build_shipment_response(db, s) for s in shipments],
     )
+
+
+def cancel_po_backorder(
+    db: Session,
+    po_id: UUID,
+    payload: BackorderCancelRequest,
+    caller: CallerContext,
+) -> PurchaseOrderFulfilmentResponse:
+    """Cancel remaining backordered/unshipped units on a PO line without affecting dispatched shipments."""
+    po = db.execute(
+        select(PurchaseOrder)
+        .options(selectinload(PurchaseOrder.buyer_organization), selectinload(PurchaseOrder.supplier_organization))
+        .where(PurchaseOrder.id == po_id)
+    ).scalar_one_or_none()
+    if po is None:
+        raise AppException(status.HTTP_404_NOT_FOUND, "PO_NOT_FOUND", "Purchase order not found.")
+
+    if caller.role != UserRole.NETWORK_ADMIN and caller.organization_id not in {
+        po.buyer_organization_id,
+        po.supplier_organization_id,
+    }:
+        raise AppException(status.HTTP_403_FORBIDDEN, "PO_ACCESS_DENIED", "Access denied for this purchase order.")
+
+    po_items = ensure_po_items_present(db, po)
+    if payload.purchase_order_item_id is None:
+        if len(po_items) != 1:
+            raise AppException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "PO_ITEM_ID_REQUIRED",
+                "Specify purchase_order_item_id when PO has multiple items.",
+            )
+        target_item = po_items[0]
+    else:
+        target_item = next((i for i in po_items if i.id == payload.purchase_order_item_id), None)
+        if target_item is None:
+            raise AppException(status.HTTP_422_UNPROCESSABLE_ENTITY, "ITEM_NOT_IN_PO", "Item does not belong to this PO.")
+
+    if payload.cancel_quantity > target_item.outstanding_quantity:
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "CANCEL_EXCEEDS_OUTSTANDING",
+            f"Cannot cancel {payload.cancel_quantity} unit(s); only {target_item.outstanding_quantity} outstanding unallocated units remain.",
+        )
+
+    target_item.cancelled_quantity += payload.cancel_quantity
+    fs = recompute_po_fulfilment_status(db, po)
+    if fs == FulfilmentStatus.FULFILLED and po.status in {
+        PurchaseOrderStatus.ACKNOWLEDGED,
+        PurchaseOrderStatus.PROCESSING,
+        PurchaseOrderStatus.SHIPPED,
+    }:
+        po.status = PurchaseOrderStatus.DELIVERED
+        po.delivered_at = po.delivered_at or datetime.now(timezone.utc)
+    elif fs == FulfilmentStatus.CANCELLED and po.status in {
+        PurchaseOrderStatus.ACKNOWLEDGED,
+        PurchaseOrderStatus.PROCESSING,
+    }:
+        po.status = PurchaseOrderStatus.CANCELLED
+        po.cancelled_at = po.cancelled_at or datetime.now(timezone.utc)
+
+    record_procurement_event(
+        db,
+        entity_type="PURCHASE_ORDER",
+        entity_id=po.id,
+        organization_id=caller.organization_id,
+        actor_user_id=caller.user_id,
+        event_type="PO_BACKORDER_CANCELLED",
+        previous_status=None,
+        new_status=fs.value,
+        summary=f"Cancelled {payload.cancel_quantity} backordered unit(s) on {po.order_number}."
+        + (f" Reason: {payload.reason}" if payload.reason else ""),
+        metadata={"purchase_order_item_id": str(target_item.id), "cancelled_qty": payload.cancel_quantity},
+    )
+    db.commit()
+    return build_po_fulfilment_summary(db, po)
 
 
 def get_po_fulfilment(db: Session, po_id: UUID, caller: CallerContext) -> PurchaseOrderFulfilmentResponse:

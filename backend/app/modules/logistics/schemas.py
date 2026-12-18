@@ -335,11 +335,23 @@ class PurchaseOrderFulfilmentResponse(BaseModel):
     total_cancelled_quantity: int
     total_returned_quantity: int
     total_outstanding_quantity: int
+    backordered_quantity: int = 0
+    is_backordered: bool = False
     fulfilment_percentage: float
     is_partially_fulfilled: bool
     is_fully_fulfilled: bool
     items: List[PurchaseOrderItemResponse]
     shipments: List[ShipmentResponse]
+
+
+class BackorderCancelRequest(BaseModel):
+    """Explicitly cancel unfulfilled/backordered quantity on a Purchase Order item."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    purchase_order_item_id: Optional[UUID] = None
+    cancel_quantity: int = Field(gt=0, le=1000000)
+    reason: Optional[str] = Field(default=None, max_length=1000)
 
 
 class EligiblePurchaseOrderListResponse(BaseModel):

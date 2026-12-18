@@ -11,6 +11,7 @@ from app.modules.auth.models import User
 from app.modules.logistics import lifecycle, pod_service, shipment_service
 from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
+    BackorderCancelRequest,
     CarrierAdapterInfoResponse,
     DeliveryConfirmRequest,
     DeliveryConfirmationResponse,
@@ -88,6 +89,25 @@ def get_po_fulfilment(
     caller: CallerContext = Depends(_require_caller),
 ) -> PurchaseOrderFulfilmentResponse:
     return shipment_service.get_po_fulfilment(db, po_id, caller)
+
+
+@router.post(
+    "/api/v1/purchase-orders/{po_id}/cancel-backorder",
+    response_model=PurchaseOrderFulfilmentResponse,
+    summary="Cancel remaining unallocated backorder quantity on a Purchase Order",
+)
+@router.post(
+    "/api/purchase-orders/{po_id}/cancel-backorder",
+    response_model=PurchaseOrderFulfilmentResponse,
+    include_in_schema=False,
+)
+def cancel_po_backorder(
+    po_id: UUID,
+    payload: BackorderCancelRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderFulfilmentResponse:
+    return shipment_service.cancel_po_backorder(db, po_id, payload, caller)
 
 
 @router.post(
