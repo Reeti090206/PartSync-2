@@ -8,6 +8,7 @@ from app.db.session import check_database_health
 from app.modules.auth.router import router as auth_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.organizations.router import router as organizations_router
+from app.modules.search.router import router as search_router
 
 
 def create_app() -> FastAPI:
@@ -19,6 +20,7 @@ def create_app() -> FastAPI:
         {"name": "Authentication", "description": "User registration, JWT login, and authenticated profile endpoints."},
         {"name": "Organizations", "description": "Organization registration, visibility, updates, and admin verification."},
         {"name": "Inventory", "description": "Organization-isolated manual inventory CRUD and stock verification."},
+        {"name": "Search", "description": "Authenticated hybrid part discovery, exact identifier lookup, explainable ranking, and compatibility comparison."},
     ]
 
     application = FastAPI(
@@ -70,6 +72,7 @@ def create_app() -> FastAPI:
     application.include_router(auth_router)
     application.include_router(organizations_router)
     application.include_router(inventory_router)
+    application.include_router(search_router)
 
     return application
 
