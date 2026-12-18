@@ -9,15 +9,18 @@ from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.organizations.dependencies import CallerContext
-from app.modules.procurement_network import quotation_service, rfq_service
+from app.modules.procurement_network import comparison_service, quotation_service, rfq_service
 from app.modules.procurement_network.schemas import (
     QuotationListResponse,
     QuotationResponse,
     QuotationSubmitRequest,
+    QuoteComparisonResponse,
     RFQActionNoteRequest,
     RFQCreateRequest,
     RFQListResponse,
     RFQResponse,
+    SelectQuotationRequest,
+    SelectQuotationResponse,
 )
 
 router = APIRouter(tags=["Procurement Network"])
@@ -292,3 +295,64 @@ def withdraw_quotation(
     caller: CallerContext = Depends(_require_caller),
 ) -> QuotationResponse:
     return quotation_service.withdraw_quotation(db, quotation_id, caller)
+
+
+@router.get(
+    "/api/v1/rfqs/{rfq_id}/compare",
+    response_model=QuoteComparisonResponse,
+    summary="Compare supplier quotations for an RFQ without mixing currencies",
+)
+@router.get(
+    "/api/rfqs/{rfq_id}/compare",
+    response_model=QuoteComparisonResponse,
+    include_in_schema=False,
+)
+def compare_rfq_quotations(
+    rfq_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuoteComparisonResponse:
+    return comparison_service.compare_rfq_quotations(db, rfq_id, caller)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/select-quotation",
+    response_model=SelectQuotationResponse,
+    summary="Select one winning supplier quotation for an RFQ",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/select-quotation",
+    response_model=SelectQuotationResponse,
+    include_in_schema=False,
+)
+def select_winning_quotation(
+    rfq_id: UUID,
+    payload: SelectQuotationRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> SelectQuotationResponse:
+    return comparison_service.select_winning_quotation(db, rfq_id, payload, caller)
+
+
+@router.post(
+    "/api/v1/quotations/{quotation_id}/reject",
+    response_model=QuotationResponse,
+    summary="Reject an individual PENDING quotation as the buyer organization",
+)
+@router.post(
+    "/api/quotations/{quotation_id}/reject",
+    response_model=QuotationResponse,
+    include_in_schema=False,
+)
+def reject_quotation(
+    quotation_id: UUID,
+    payload: Optional[RFQActionNoteRequest] = None,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationResponse:
+    return comparison_service.reject_quotation_as_buyer(
+        db,
+        quotation_id,
+        caller,
+        reason=payload.reason if payload else None,
+    )

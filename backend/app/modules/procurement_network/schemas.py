@@ -217,3 +217,54 @@ class QuotationListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class QuoteComparisonItem(BaseModel):
+    """Single supplier quotation enriched with comparison metrics and safety warnings."""
+
+    quotation: QuotationResponse
+    meets_required_quantity: bool
+    distance_km: Optional[float] = None
+    is_compatible_exact: bool
+    is_incompatible: bool
+    requires_engineering_validation: bool
+    is_eligible_for_selection: bool
+    ineligible_reason: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+    highlights: List[str] = Field(default_factory=list)
+
+
+class QuoteComparisonResponse(BaseModel):
+    """Side-by-side RFQ quotation comparison without mixing currencies or inventing FX rates."""
+
+    rfq_id: UUID
+    rfq_number: str
+    required_quantity: int
+    unit: str
+    currencies_present: List[str] = Field(default_factory=list)
+    currency_mismatch: bool = False
+    currency_note: Optional[str] = None
+    lowest_unit_price_by_currency: Dict[str, UUID] = Field(default_factory=dict)
+    lowest_total_price_by_currency: Dict[str, UUID] = Field(default_factory=dict)
+    fastest_lead_time_quotation_id: Optional[UUID] = None
+    recommended_quotation_id: Optional[UUID] = None
+    recommendation_summary: str
+    items: List[QuoteComparisonItem] = Field(default_factory=list)
+
+
+class SelectQuotationRequest(BaseModel):
+    """Buyer request to accept one winning quotation for an RFQ."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quotation_id: UUID
+    selection_note: Optional[str] = Field(default=None, max_length=1000)
+    engineering_validation_confirmed: bool = True
+
+
+class SelectQuotationResponse(BaseModel):
+    """Outcome of buyer selecting a winning quotation."""
+
+    rfq: RFQResponse
+    selected_quotation: QuotationResponse
+    rejected_quotation_ids: List[UUID] = Field(default_factory=list)
