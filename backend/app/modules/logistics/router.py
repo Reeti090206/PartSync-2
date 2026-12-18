@@ -9,8 +9,11 @@ from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.logistics import shipment_service
+from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
+    CarrierAdapterInfoResponse,
     EligiblePurchaseOrderListResponse,
+    ManualTrackingUpdateRequest,
     PurchaseOrderFulfilmentResponse,
     ShipmentCreateRequest,
     ShipmentDispatchRequest,
@@ -28,6 +31,22 @@ def _require_caller(current_user: User = Depends(get_current_user)) -> CallerCon
         organization_id=current_user.organization_id,
         user_id=current_user.id,
     )
+
+
+@router.get(
+    "/api/v1/logistics/carriers",
+    response_model=list[CarrierAdapterInfoResponse],
+    summary="List registered carrier tracking adapters and supported modes",
+)
+@router.get(
+    "/api/logistics/carriers",
+    response_model=list[CarrierAdapterInfoResponse],
+    include_in_schema=False,
+)
+def get_registered_carriers(
+    _caller: CallerContext = Depends(_require_caller),
+) -> list[CarrierAdapterInfoResponse]:
+    return [CarrierAdapterInfoResponse(**row) for row in list_registered_carriers()]
 
 
 @router.get(
@@ -154,3 +173,22 @@ def dispatch_shipment(
     caller: CallerContext = Depends(_require_caller),
 ) -> ShipmentResponse:
     return shipment_service.dispatch_shipment(db, shipment_id, payload, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/tracking-events",
+    response_model=ShipmentResponse,
+    summary="Append a standardized manual carrier tracking update to a shipment",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/tracking-events",
+    response_model=ShipmentResponse,
+    include_in_schema=False,
+)
+def add_tracking_event(
+    shipment_id: UUID,
+    payload: ManualTrackingUpdateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return shipment_service.add_manual_tracking_event(db, shipment_id, payload, caller)

@@ -77,6 +77,27 @@ class ShipmentCreateRequest(BaseModel):
         return self
 
 
+class CarrierAdapterInfoResponse(BaseModel):
+    """Registered carrier tracking adapter summary (no credentials exposed)."""
+
+    carrier_code: str
+    display_name: str
+    supports_live_api: bool
+    mode: str
+
+
+class ManualTrackingUpdateRequest(BaseModel):
+    """Manual carrier tracking checkpoint note without altering terminal lifecycle rules."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(min_length=3, max_length=1000)
+    location_text: Optional[str] = Field(default=None, max_length=200)
+    event_timestamp: Optional[datetime] = None
+    carrier_tracking_number: Optional[str] = Field(default=None, max_length=120)
+    idempotency_key: Optional[str] = Field(default=None, min_length=4, max_length=120)
+
+
 class ShipmentDispatchRequest(BaseModel):
     """Dispatch a CREATED or READY_FOR_DISPATCH shipment."""
 

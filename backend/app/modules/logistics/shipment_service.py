@@ -18,6 +18,11 @@ from app.db.enums import (
     ShipmentStatus,
     UserRole,
 )
+from app.modules.logistics.carriers import (
+    get_carrier_adapter,
+    validate_carrier_metadata,
+    validate_tracking_reference,
+)
 from app.modules.logistics.inventory_reconciliation import (
     dispatch_stock_for_shipment_item,
     reserve_stock_for_shipment_item,
@@ -32,6 +37,7 @@ from app.modules.logistics.schemas import (
     DeliveryConfirmationResponse,
     DeliveryExceptionResponse,
     EligiblePurchaseOrderListResponse,
+    ManualTrackingUpdateRequest,
     PurchaseOrderFulfilmentResponse,
     PurchaseOrderItemResponse,
     ShipmentCreateRequest,
@@ -544,6 +550,10 @@ def create_shipment(
 
     sup_org = db.get(Organization, po.supplier_organization_id)
     now = datetime.now(timezone.utc)
+    validated_ref = validate_tracking_reference(payload.carrier_tracking_number)
+    validated_meta = validate_carrier_metadata(payload.carrier_metadata)
+    adapter = get_carrier_adapter(payload.carrier_code)
+
     shipment = Shipment(
         shipment_number=_generate_shipment_number(),
         purchase_order_id=po.id,
@@ -551,11 +561,11 @@ def create_shipment(
         buyer_organization_id=po.buyer_organization_id,
         created_by_user_id=caller.user_id,
         status=ShipmentStatus.CREATED,
-        carrier_code=payload.carrier_code.strip().upper(),
-        carrier_name=payload.carrier_name.strip() if payload.carrier_name else None,
+        carrier_code=adapter.carrier_code,
+        carrier_name=payload.carrier_name.strip() if payload.carrier_name else adapter.display_name,
         tracking_number=_generate_tracking_number(),
-        carrier_tracking_number=payload.carrier_tracking_number.strip() if payload.carrier_tracking_number else None,
-        carrier_metadata=payload.carrier_metadata or {},
+        carrier_tracking_number=validated_ref,
+        carrier_metadata=validated_meta,
         origin_city=sup_org.city if sup_org else None,
         origin_state=sup_org.state if sup_org else None,
         origin_country=sup_org.country if sup_org else None,
@@ -701,6 +711,62 @@ def dispatch_shipment(
 def get_shipment_detail(db: Session, shipment_id: UUID, caller: CallerContext) -> ShipmentResponse:
     shipment = _load_shipment_with_access(db, shipment_id, caller)
     return build_shipment_response(db, shipment)
+
+
+def add_manual_tracking_event(
+    db: Session,
+    shipment_id: UUID,
+    payload: ManualTrackingUpdateRequest,
+    caller: CallerContext,
+) -> ShipmentResponse:
+    """Record a standardized carrier-adapter tracking update without mutating terminal states."""
+    shipment = _load_shipment_with_access(db, shipment_id, caller)
+    if caller.role != UserRole.NETWORK_ADMIN and shipment.supplier_organization_id != caller.organization_id:
+        raise AppException(
+            status.HTTP_403_FORBIDDEN,
+            "SUPPLIER_OWNER_REQUIRED",
+            "Only the supplying organization can push carrier tracking updates.",
+        )
+
+    if payload.idempotency_key:
+        dup = db.execute(
+            select(ShipmentTrackingEvent.id).where(
+                ShipmentTrackingEvent.shipment_id == shipment.id,
+                ShipmentTrackingEvent.idempotency_key == payload.idempotency_key,
+            )
+        ).first()
+        if dup is not None:
+            return build_shipment_response(db, shipment)
+
+    if payload.carrier_tracking_number is not None:
+        shipment.carrier_tracking_number = validate_tracking_reference(payload.carrier_tracking_number)
+
+    adapter = get_carrier_adapter(shipment.carrier_code)
+    std_event = adapter.normalize_manual_update(
+        shipment_status=shipment.status,
+        description=payload.description,
+        location_text=payload.location_text,
+        event_timestamp=payload.event_timestamp,
+        carrier_tracking_number=shipment.carrier_tracking_number,
+    )
+    db.add(
+        ShipmentTrackingEvent(
+            shipment_id=shipment.id,
+            actor_user_id=caller.user_id,
+            event_type=std_event.event_type,
+            status=std_event.status,
+            milestone_code=std_event.milestone_code,
+            description=std_event.description,
+            location_text=std_event.location_text,
+            source=std_event.source,
+            event_timestamp=std_event.event_timestamp,
+            raw_payload=std_event.raw_payload,
+            idempotency_key=payload.idempotency_key,
+        )
+    )
+    db.commit()
+    reloaded = _load_shipment_with_access(db, shipment.id, caller)
+    return build_shipment_response(db, reloaded)
 
 
 def list_shipments(
