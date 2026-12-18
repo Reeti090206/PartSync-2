@@ -4,13 +4,22 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.db.enums import QuotationStatus, RFQStatus
+from app.db.enums import PurchaseOrderStatus, QuotationStatus, RFQStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.organizations.dependencies import CallerContext
-from app.modules.procurement_network import comparison_service, quotation_service, rfq_service
+from app.modules.procurement_network import (
+    comparison_service,
+    po_service,
+    quotation_service,
+    rfq_service,
+)
 from app.modules.procurement_network.schemas import (
+    PurchaseOrderCreateRequest,
+    PurchaseOrderListResponse,
+    PurchaseOrderResponse,
+    PurchaseOrderTransitionRequest,
     QuotationListResponse,
     QuotationResponse,
     QuotationSubmitRequest,
@@ -356,3 +365,88 @@ def reject_quotation(
         caller,
         reason=payload.reason if payload else None,
     )
+
+
+@router.post(
+    "/api/v1/purchase-orders",
+    response_model=PurchaseOrderResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a Purchase Order from a valid quotation or verified supplier",
+)
+@router.post(
+    "/api/purchase-orders",
+    response_model=PurchaseOrderResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+def create_purchase_order(
+    payload: PurchaseOrderCreateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderResponse:
+    return po_service.create_purchase_order(db, payload, caller)
+
+
+@router.get(
+    "/api/v1/purchase-orders",
+    response_model=PurchaseOrderListResponse,
+    summary="List Purchase Orders for caller's organization",
+)
+@router.get(
+    "/api/purchase-orders",
+    response_model=PurchaseOrderListResponse,
+    include_in_schema=False,
+)
+def list_purchase_orders(
+    role_view: str = Query(default="all", pattern="^(all|buyer|supplier)$"),
+    status_filter: Optional[PurchaseOrderStatus] = Query(default=None, alias="status"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderListResponse:
+    return po_service.list_purchase_orders(
+        db,
+        caller,
+        role_view=role_view,
+        status_filter=status_filter,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/api/v1/purchase-orders/{po_id}",
+    response_model=PurchaseOrderResponse,
+    summary="Get Purchase Order detail and audit event timeline",
+)
+@router.get(
+    "/api/purchase-orders/{po_id}",
+    response_model=PurchaseOrderResponse,
+    include_in_schema=False,
+)
+def get_purchase_order(
+    po_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderResponse:
+    return po_service.get_purchase_order_detail(db, po_id, caller)
+
+
+@router.post(
+    "/api/v1/purchase-orders/{po_id}/transition",
+    response_model=PurchaseOrderResponse,
+    summary="Transition Purchase Order status with strict role and state-machine enforcement",
+)
+@router.post(
+    "/api/purchase-orders/{po_id}/transition",
+    response_model=PurchaseOrderResponse,
+    include_in_schema=False,
+)
+def transition_purchase_order(
+    po_id: UUID,
+    payload: PurchaseOrderTransitionRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderResponse:
+    return po_service.transition_purchase_order(db, po_id, payload, caller)

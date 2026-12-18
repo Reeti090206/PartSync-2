@@ -25,6 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, UUIDPrimaryKeyMixin
 from app.db.enums import (
     PartCondition,
+    PurchaseOrderStatus,
     QuotationStatus,
     RFQStatus,
     RFQTargetStatus,
@@ -341,3 +342,106 @@ class QuotationVersion(UUIDPrimaryKeyMixin, Base):
     )
 
     quotation: Mapped["Quotation"] = relationship(back_populates="versions")
+
+
+class PurchaseOrder(UUIDPrimaryKeyMixin, Base):
+    """Formal B2B Purchase Order linking buyer and verified supplier through controlled fulfilment."""
+
+    __tablename__ = "purchase_orders"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_po_qty_positive"),
+        CheckConstraint("unit_price > 0", name="ck_po_unit_price_positive"),
+        CheckConstraint("total_amount > 0", name="ck_po_total_amount_positive"),
+        UniqueConstraint("buyer_organization_id", "idempotency_key", name="uq_po_buyer_idempotency"),
+        Index("idx_po_buyer_status", "buyer_organization_id", "status"),
+        Index("idx_po_supplier_status", "supplier_organization_id", "status"),
+        Index("idx_po_quotation_id", "quotation_id"),
+    )
+
+    order_number: Mapped[str] = mapped_column(String(40), nullable=False, unique=True, index=True)
+    buyer_organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    supplier_organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    rfq_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("rfqs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    quotation_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("quotations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    part_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("parts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    part_number_snapshot: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    part_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit: Mapped[str] = mapped_column(String(30), nullable=False, default="units", server_default="units")
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR", server_default="INR")
+    condition: Mapped[PartCondition] = mapped_column(
+        SAEnum(PartCondition, name="part_condition_enum", native_enum=False, length=30),
+        nullable=False,
+        default=PartCondition.NEW,
+        server_default=PartCondition.NEW.value,
+    )
+    delivery_city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    delivery_state: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    delivery_country: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    delivery_address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    carrier_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    shipping_reference: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    expected_delivery_date: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[PurchaseOrderStatus] = mapped_column(
+        SAEnum(PurchaseOrderStatus, name="purchase_order_status_enum", native_enum=False, length=20),
+        nullable=False,
+        default=PurchaseOrderStatus.DRAFT,
+        server_default=PurchaseOrderStatus.DRAFT.value,
+    )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    shipped_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    buyer_organization = relationship("Organization", foreign_keys=[buyer_organization_id])
+    supplier_organization = relationship("Organization", foreign_keys=[supplier_organization_id])
+    created_by_user = relationship("User", foreign_keys=[created_by_user_id])
+    rfq = relationship("RFQ", foreign_keys=[rfq_id])
+    quotation = relationship("Quotation", foreign_keys=[quotation_id])
+    part = relationship("Part", foreign_keys=[part_id])

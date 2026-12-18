@@ -47,6 +47,7 @@ EXPECTED_TABLES = {
     "procurement_events",
     "quotations",
     "quotation_versions",
+    "purchase_orders",
 }
 
 

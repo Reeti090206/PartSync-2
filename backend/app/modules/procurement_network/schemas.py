@@ -5,7 +5,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.db.enums import PartCondition, QuotationStatus, RFQStatus, RFQTargetStatus, RequestUrgency
+from app.db.enums import (
+    PartCondition,
+    PurchaseOrderStatus,
+    QuotationStatus,
+    RFQStatus,
+    RFQTargetStatus,
+    RequestUrgency,
+)
 
 
 class RFQTargetInput(BaseModel):
@@ -268,3 +275,103 @@ class SelectQuotationResponse(BaseModel):
     rfq: RFQResponse
     selected_quotation: QuotationResponse
     rejected_quotation_ids: List[UUID] = Field(default_factory=list)
+
+
+class PurchaseOrderCreateRequest(BaseModel):
+    """Create a Purchase Order from an accepted/valid quotation or direct supplier offer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quotation_id: Optional[UUID] = None
+    supplier_organization_id: Optional[UUID] = None
+    part_id: Optional[UUID] = None
+    part_number_snapshot: Optional[str] = Field(default=None, max_length=120)
+    part_name_snapshot: Optional[str] = Field(default=None, max_length=255)
+    quantity: Optional[int] = Field(default=None, gt=0, le=1000000)
+    unit: str = Field(default="units", min_length=1, max_length=30)
+    unit_price: Optional[Decimal] = Field(default=None, gt=0, decimal_places=2, max_digits=12)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    condition: PartCondition = PartCondition.NEW
+    delivery_city: Optional[str] = Field(default=None, max_length=100)
+    delivery_state: Optional[str] = Field(default=None, max_length=100)
+    delivery_country: Optional[str] = Field(default=None, max_length=100)
+    delivery_address: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=3000)
+    submit_immediately: bool = True
+    idempotency_key: Optional[str] = Field(default=None, min_length=4, max_length=120)
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> "PurchaseOrderCreateRequest":
+        if self.quotation_id is None:
+            if self.supplier_organization_id is None:
+                raise ValueError("Provide either quotation_id or supplier_organization_id.")
+            if self.part_id is None and not (self.part_name_snapshot and self.part_name_snapshot.strip()):
+                raise ValueError("Provide part_id or part_name_snapshot for direct POs.")
+            if self.quantity is None or self.unit_price is None:
+                raise ValueError("quantity and unit_price are required for direct POs.")
+        return self
+
+
+class PurchaseOrderTransitionRequest(BaseModel):
+    """Controlled lifecycle transition for a Purchase Order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_status: PurchaseOrderStatus
+    reason: Optional[str] = Field(default=None, max_length=1000)
+    carrier_name: Optional[str] = Field(default=None, max_length=120)
+    shipping_reference: Optional[str] = Field(default=None, max_length=120)
+    expected_delivery_date: Optional[datetime] = None
+
+
+class PurchaseOrderResponse(BaseModel):
+    """Full Purchase Order detail including lifecycle timestamps and immutable audit trail."""
+
+    id: UUID
+    order_number: str
+    buyer_organization_id: UUID
+    buyer_organization_name: str
+    supplier_organization_id: UUID
+    supplier_organization_name: str
+    created_by_user_id: UUID
+    rfq_id: Optional[UUID] = None
+    quotation_id: Optional[UUID] = None
+    part_id: Optional[UUID] = None
+    part_number_snapshot: Optional[str] = None
+    part_name_snapshot: str
+    quantity: int
+    unit: str
+    unit_price: Decimal
+    total_amount: Decimal
+    currency: str
+    condition: PartCondition
+    delivery_city: Optional[str] = None
+    delivery_state: Optional[str] = None
+    delivery_country: Optional[str] = None
+    delivery_address: Optional[str] = None
+    notes: Optional[str] = None
+    carrier_name: Optional[str] = None
+    shipping_reference: Optional[str] = None
+    expected_delivery_date: Optional[datetime] = None
+    status: PurchaseOrderStatus
+    submitted_at: Optional[datetime] = None
+    acknowledged_at: Optional[datetime] = None
+    shipped_at: Optional[datetime] = None
+    delivered_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    cancelled_at: Optional[datetime] = None
+    rejected_at: Optional[datetime] = None
+    cancellation_reason: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    events: List[ProcurementEventResponse] = Field(default_factory=list)
+
+
+class PurchaseOrderListResponse(BaseModel):
+    """Paginated Purchase Orders list."""
+
+    items: List[PurchaseOrderResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
