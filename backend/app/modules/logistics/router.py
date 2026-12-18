@@ -8,16 +8,19 @@ from app.db.enums import ShipmentStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.logistics import lifecycle, shipment_service
+from app.modules.logistics import lifecycle, pod_service, shipment_service
 from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
     CarrierAdapterInfoResponse,
+    DeliveryConfirmRequest,
+    DeliveryConfirmationResponse,
     EligiblePurchaseOrderListResponse,
     ManualTrackingUpdateRequest,
     PurchaseOrderFulfilmentResponse,
     ShipmentCreateRequest,
     ShipmentDispatchRequest,
     ShipmentListResponse,
+    ShipmentMilestoneResponse,
     ShipmentResponse,
     ShipmentStatusUpdateRequest,
 )
@@ -212,3 +215,58 @@ def transition_shipment_status(
     caller: CallerContext = Depends(_require_caller),
 ) -> ShipmentResponse:
     return lifecycle.transition_shipment_status(db, shipment_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/shipments/{shipment_id}/milestones",
+    response_model=list[ShipmentMilestoneResponse],
+    summary="List chronological delivery milestones for a shipment",
+)
+@router.get(
+    "/api/shipments/{shipment_id}/milestones",
+    response_model=list[ShipmentMilestoneResponse],
+    include_in_schema=False,
+)
+def get_shipment_milestones(
+    shipment_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[ShipmentMilestoneResponse]:
+    return pod_service.list_shipment_milestones(db, shipment_id, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/confirm-delivery",
+    response_model=ShipmentResponse,
+    summary="Confirm Proof of Delivery as the receiving buyer organization",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/confirm-delivery",
+    response_model=ShipmentResponse,
+    include_in_schema=False,
+)
+def confirm_shipment_delivery(
+    shipment_id: UUID,
+    payload: DeliveryConfirmRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return pod_service.confirm_delivery(db, shipment_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/shipments/{shipment_id}/delivery-confirmation",
+    response_model=DeliveryConfirmationResponse,
+    summary="Retrieve sanitized Proof-of-Delivery summary for a confirmed shipment",
+)
+@router.get(
+    "/api/shipments/{shipment_id}/delivery-confirmation",
+    response_model=DeliveryConfirmationResponse,
+    include_in_schema=False,
+)
+def get_delivery_confirmation(
+    shipment_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> DeliveryConfirmationResponse:
+    return pod_service.get_delivery_confirmation(db, shipment_id, caller)
