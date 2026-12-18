@@ -8,6 +8,7 @@ import {
   PackageCheck,
   Search,
   ShieldCheck,
+  Truck,
 } from "lucide-react";
 import type { OrgType, UserProfile } from "@/types/api";
 
@@ -63,6 +64,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           section: "Operations",
         },
         {
+          href: "/shipments",
+          label: "Incoming Shipments",
+          icon: Truck,
+          section: "Operations",
+        },
+        {
           href: "/inventory/import",
           label: "Import Stock",
           icon: FileSpreadsheet,
@@ -82,6 +89,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           href: "/orders",
           label: "Fulfillment Orders",
           icon: PackageCheck,
+          section: "Operations",
+        },
+        {
+          href: "/shipments",
+          label: "Shipments & Dispatch",
+          icon: Truck,
           section: "Operations",
         },
         {

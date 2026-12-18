@@ -48,6 +48,14 @@ EXPECTED_TABLES = {
     "quotations",
     "quotation_versions",
     "purchase_orders",
+    "purchase_order_items",
+    "shipments",
+    "shipment_items",
+    "shipment_tracking_events",
+    "shipment_milestones",
+    "delivery_confirmations",
+    "delivery_exceptions",
+    "inventory_fulfilment_movements",
 }
 
 

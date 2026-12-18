@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Truck } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  FulfilmentStatusBadge,
+  ShipmentStatusBadge,
+} from "@/components/logistics/status-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +24,7 @@ import { AlertBanner, ErrorState, LoadingState, Spinner } from "@/components/ui/
 import { api, ApiError } from "@/lib/api";
 import type {
   ProcurementEventResponse,
+  PurchaseOrderFulfilmentResponse,
   PurchaseOrderResponse,
   PurchaseOrderStatus,
 } from "@/types/api";
@@ -30,6 +35,7 @@ export default function PurchaseOrderDetailPage() {
   const poId = params.id;
 
   const [po, setPo] = React.useState<PurchaseOrderResponse | null>(null);
+  const [fulfilment, setFulfilment] = React.useState<PurchaseOrderFulfilmentResponse | null>(null);
   const [timeline, setTimeline] = React.useState<ProcurementEventResponse[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -45,12 +51,14 @@ export default function PurchaseOrderDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const [poData, tlData] = await Promise.all([
+      const [poData, tlData, fulfData] = await Promise.all([
         api.purchaseOrders.get(poId),
         api.purchaseOrders.timeline(poId),
+        api.logistics.poFulfilment(poId).catch(() => null),
       ]);
       setPo(poData);
       setTimeline(tlData);
+      setFulfilment(fulfData);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load purchase order.");
     } finally {
@@ -221,6 +229,138 @@ export default function PurchaseOrderDetailPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Phase 7 Fulfilment & Shipments Summary */}
+      {fulfilment ? (
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-base">Fulfilment &amp; Shipments</CardTitle>
+                  <FulfilmentStatusBadge status={fulfilment.fulfilment_status} />
+                  {fulfilment.is_backordered ? (
+                    <Badge variant="warning">
+                      Backordered: {fulfilment.backordered_quantity}
+                    </Badge>
+                  ) : null}
+                </div>
+                <CardDescription>
+                  Track partial deliveries, remaining unshipped balance, and individual shipments.
+                </CardDescription>
+              </div>
+              <Link href="/shipments">
+                <Button variant="outline" size="sm">
+                  <Truck className="h-3.5 w-3.5 mr-1.5" /> Open Logistics Workspace
+                </Button>
+              </Link>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+              <div>
+                <span className="text-slate-500 block">Ordered</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_ordered_quantity}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Allocated</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_allocated_quantity}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Shipped</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_shipped_quantity}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Delivered</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_delivered_quantity}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Cancelled</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_cancelled_quantity}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Remaining</span>
+                <span className="font-semibold text-slate-900">{fulfilment.total_outstanding_quantity}</span>
+              </div>
+            </div>
+
+            {fulfilment.shipments.length === 0 ? (
+              <p className="text-slate-500">
+                No shipments created for this Purchase Order yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {fulfilment.shipments.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/shipments/${s.id}`}
+                        className="font-semibold text-slate-900 hover:text-primary"
+                      >
+                        {s.shipment_number}
+                      </Link>
+                      <ShipmentStatusBadge status={s.status} />
+                      <span className="font-mono text-slate-500">
+                        {s.carrier_tracking_number || s.tracking_number}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-slate-600">
+                        {s.items.reduce((acc, i) => acc + i.shipped_quantity, 0)} units
+                      </span>
+                      <Link href={`/shipments/${s.id}`}>
+                        <Button size="sm" variant="outline">
+                          Track Shipment
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {fulfilment.total_outstanding_quantity > 0 &&
+            (po.status === "ACKNOWLEDGED" ||
+              po.status === "PROCESSING" ||
+              po.status === "SHIPPED") ? (
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    setActionError(null);
+                    setMsg(null);
+                    void api.logistics
+                      .cancelBackorder(po.id, {
+                        cancel_quantity: fulfilment.total_outstanding_quantity,
+                        reason: note.trim() || "Remaining backorder cancelled from order screen",
+                      })
+                      .then(async () => {
+                        setMsg(
+                          `Cancelled remaining ${fulfilment.total_outstanding_quantity} backordered unit(s).`
+                        );
+                        await loadOrder();
+                      })
+                      .catch((err) =>
+                        setActionError(
+                          err instanceof ApiError ? err.message : "Failed to cancel backorder."
+                        )
+                      )
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Cancel Remaining Backorder ({fulfilment.total_outstanding_quantity})
+                </Button>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>
