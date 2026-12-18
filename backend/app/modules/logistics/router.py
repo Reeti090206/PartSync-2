@@ -1,0 +1,156 @@
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.db.enums import ShipmentStatus
+from app.db.session import get_db
+from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.models import User
+from app.modules.logistics import shipment_service
+from app.modules.logistics.schemas import (
+    EligiblePurchaseOrderListResponse,
+    PurchaseOrderFulfilmentResponse,
+    ShipmentCreateRequest,
+    ShipmentDispatchRequest,
+    ShipmentListResponse,
+    ShipmentResponse,
+)
+from app.modules.organizations.dependencies import CallerContext
+
+router = APIRouter(tags=["Logistics"])
+
+
+def _require_caller(current_user: User = Depends(get_current_user)) -> CallerContext:
+    return CallerContext(
+        role=current_user.role,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+    )
+
+
+@router.get(
+    "/api/v1/logistics/eligible-purchase-orders",
+    response_model=EligiblePurchaseOrderListResponse,
+    summary="List supplier Purchase Orders eligible for shipment creation and partial fulfilment",
+)
+@router.get(
+    "/api/logistics/eligible-purchase-orders",
+    response_model=EligiblePurchaseOrderListResponse,
+    include_in_schema=False,
+)
+def list_eligible_pos(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> EligiblePurchaseOrderListResponse:
+    return shipment_service.list_eligible_purchase_orders(db, caller, page=page, page_size=page_size)
+
+
+@router.get(
+    "/api/v1/purchase-orders/{po_id}/fulfilment",
+    response_model=PurchaseOrderFulfilmentResponse,
+    summary="Get line-level and shipment-level fulfilment progress for a Purchase Order",
+)
+@router.get(
+    "/api/purchase-orders/{po_id}/fulfilment",
+    response_model=PurchaseOrderFulfilmentResponse,
+    include_in_schema=False,
+)
+def get_po_fulfilment(
+    po_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> PurchaseOrderFulfilmentResponse:
+    return shipment_service.get_po_fulfilment(db, po_id, caller)
+
+
+@router.post(
+    "/api/v1/shipments",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create (and optionally dispatch) a Shipment for an eligible Purchase Order",
+)
+@router.post(
+    "/api/shipments",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+def create_shipment(
+    payload: ShipmentCreateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return shipment_service.create_shipment(db, payload, caller)
+
+
+@router.get(
+    "/api/v1/shipments",
+    response_model=ShipmentListResponse,
+    summary="List shipments visible to caller's organization (supplier or buyer)",
+)
+@router.get(
+    "/api/shipments",
+    response_model=ShipmentListResponse,
+    include_in_schema=False,
+)
+def list_shipments(
+    role_view: str = Query(default="all", pattern="^(all|buyer|supplier)$"),
+    status_filter: Optional[ShipmentStatus] = Query(default=None, alias="status"),
+    purchase_order_id: Optional[UUID] = Query(default=None),
+    q: Optional[str] = Query(default=None, max_length=120),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentListResponse:
+    return shipment_service.list_shipments(
+        db,
+        caller,
+        role_view=role_view,
+        status_filter=status_filter,
+        purchase_order_id=purchase_order_id,
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/api/v1/shipments/{shipment_id}",
+    response_model=ShipmentResponse,
+    summary="Get detailed shipment tracking, milestones, POD, and exceptions",
+)
+@router.get(
+    "/api/shipments/{shipment_id}",
+    response_model=ShipmentResponse,
+    include_in_schema=False,
+)
+def get_shipment(
+    shipment_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return shipment_service.get_shipment_detail(db, shipment_id, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/dispatch",
+    response_model=ShipmentResponse,
+    summary="Dispatch a CREATED or READY_FOR_DISPATCH shipment",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/dispatch",
+    response_model=ShipmentResponse,
+    include_in_schema=False,
+)
+def dispatch_shipment(
+    shipment_id: UUID,
+    payload: ShipmentDispatchRequest = ShipmentDispatchRequest(),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return shipment_service.dispatch_shipment(db, shipment_id, payload, caller)
