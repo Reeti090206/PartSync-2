@@ -11,6 +11,7 @@ EXPECTED_TABLES = [
     "part_aliases",
     "users",
     "inventory_imports",
+    "inventory_import_rows",
     "notifications",
     "part_requests",
     "verification_logs",

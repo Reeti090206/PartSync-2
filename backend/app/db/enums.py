@@ -46,6 +46,60 @@ class ImportStatus(str, Enum):
     FAILED = "FAILED"
 
 
+class ImportWorkflowStatus(str, Enum):
+    UPLOADED = "UPLOADED"
+    MAPPED = "MAPPED"
+    VALIDATED = "VALIDATED"
+    PREVIEW_READY = "PREVIEW_READY"
+    APPROVED = "APPROVED"
+    EXECUTING = "EXECUTING"
+    COMPLETED = "COMPLETED"
+    COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class ImportRowValidationStatus(str, Enum):
+    PENDING = "PENDING"
+    VALID = "VALID"
+    WARNING = "WARNING"
+    INVALID = "INVALID"
+    DUPLICATE = "DUPLICATE"
+    MANUAL_REVIEW = "MANUAL_REVIEW"
+
+
+class ImportMatchStatus(str, Enum):
+    UNPROCESSED = "UNPROCESSED"
+    EXACT_CANONICAL = "EXACT_CANONICAL"
+    EXACT_ALIAS = "EXACT_ALIAS"
+    EXACT_MANUFACTURER = "EXACT_MANUFACTURER"
+    FUZZY_CANDIDATES = "FUZZY_CANDIDATES"
+    AMBIGUOUS = "AMBIGUOUS"
+    UNMATCHED = "UNMATCHED"
+    MANUAL_SELECTED = "MANUAL_SELECTED"
+    CREATE_NEW_PART = "CREATE_NEW_PART"
+
+
+class ImportRowAction(str, Enum):
+    PENDING = "PENDING"
+    INSERT = "INSERT"
+    UPDATE = "UPDATE"
+    SKIP = "SKIP"
+    ERROR = "ERROR"
+
+
+class ImportRowExecutionStatus(str, Enum):
+    PENDING = "PENDING"
+    APPLIED = "APPLIED"
+    SKIPPED = "SKIPPED"
+    FAILED = "FAILED"
+
+
+class ImportQuantityMode(str, Enum):
+    REPLACE = "REPLACE"
+    INCREMENT = "INCREMENT"
+
+
 class AliasSourceType(str, Enum):
     IMPORT = "IMPORT"
     MANUAL = "MANUAL"
