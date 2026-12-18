@@ -13,9 +13,19 @@ from app.modules.procurement.models import (
     SupplierOffer,
     Transaction,
 )
+from app.modules.logistics.models import (
+    DeliveryConfirmation,
+    DeliveryException,
+    InventoryFulfilmentMovement,
+    Shipment,
+    ShipmentItem,
+    ShipmentMilestone,
+    ShipmentTrackingEvent,
+)
 from app.modules.procurement_network.models import (
     ProcurementEvent,
     PurchaseOrder,
+    PurchaseOrderItem,
     Quotation,
     QuotationVersion,
     RFQ,
@@ -43,4 +53,12 @@ __all__ = [
     "Quotation",
     "QuotationVersion",
     "PurchaseOrder",
+    "PurchaseOrderItem",
+    "Shipment",
+    "ShipmentItem",
+    "ShipmentTrackingEvent",
+    "ShipmentMilestone",
+    "DeliveryConfirmation",
+    "DeliveryException",
+    "InventoryFulfilmentMovement",
 ]

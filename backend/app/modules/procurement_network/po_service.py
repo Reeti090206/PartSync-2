@@ -28,6 +28,7 @@ from app.modules.procurement_network.events import record_procurement_event
 from app.modules.procurement_network.models import (
     ProcurementEvent,
     PurchaseOrder,
+    PurchaseOrderItem,
     Quotation,
     RFQ,
 )
@@ -173,6 +174,7 @@ def create_purchase_order(
 
     rfq_id: Optional[UUID] = None
     quotation_id: Optional[UUID] = None
+    source_inventory_id: Optional[UUID] = None
 
     if payload.quotation_id is not None:
         quote = db.execute(
@@ -260,6 +262,7 @@ def create_purchase_order(
         condition = quote.condition
         rfq_id = rfq.id
         quotation_id = quote.id
+        source_inventory_id = quote.source_inventory_id
     else:
         assert payload.supplier_organization_id is not None
         if payload.supplier_organization_id == caller.organization_id:
@@ -330,6 +333,22 @@ def create_purchase_order(
         submitted_at=now if payload.submit_immediately else None,
     )
     db.add(po)
+    db.flush()
+
+    db.add(
+        PurchaseOrderItem(
+            purchase_order_id=po.id,
+            line_number=1,
+            part_id=part_id,
+            source_inventory_id=source_inventory_id,
+            part_number_snapshot=part_number_snap,
+            part_name_snapshot=part_name_snap,
+            ordered_quantity=qty,
+            unit=unit_label,
+            unit_price=unit_price,
+            condition=condition,
+        )
+    )
     db.flush()
 
     record_procurement_event(
