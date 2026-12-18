@@ -8,7 +8,7 @@ from app.db.enums import ShipmentStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.logistics import exception_service, lifecycle, pod_service, shipment_service
+from app.modules.logistics import exception_service, inventory_reconciliation, lifecycle, pod_service, shipment_service
 from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
     BackorderCancelRequest,
@@ -19,6 +19,7 @@ from app.modules.logistics.schemas import (
     DeliveryExceptionResolveRequest,
     DeliveryExceptionResponse,
     EligiblePurchaseOrderListResponse,
+    InventoryMovementResponse,
     ManualTrackingUpdateRequest,
     PurchaseOrderFulfilmentResponse,
     ShipmentCreateRequest,
@@ -352,3 +353,39 @@ def resolve_exception(
     caller: CallerContext = Depends(_require_caller),
 ) -> DeliveryExceptionResponse:
     return exception_service.resolve_delivery_exception(db, shipment_id, exception_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/shipments/{shipment_id}/inventory-movements",
+    response_model=list[InventoryMovementResponse],
+    summary="List supplier-scoped inventory fulfilment movements for a shipment",
+)
+@router.get(
+    "/api/shipments/{shipment_id}/inventory-movements",
+    response_model=list[InventoryMovementResponse],
+    include_in_schema=False,
+)
+def get_shipment_inventory_movements(
+    shipment_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[InventoryMovementResponse]:
+    return inventory_reconciliation.list_shipment_inventory_movements(db, shipment_id, caller)
+
+
+@router.get(
+    "/api/v1/logistics/inventory/{inventory_id}/movements",
+    response_model=list[InventoryMovementResponse],
+    summary="List fulfilment stock ledger entries for an inventory listing (supplier-only)",
+)
+@router.get(
+    "/api/logistics/inventory/{inventory_id}/movements",
+    response_model=list[InventoryMovementResponse],
+    include_in_schema=False,
+)
+def get_inventory_movements(
+    inventory_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[InventoryMovementResponse]:
+    return inventory_reconciliation.list_inventory_fulfilment_movements(db, inventory_id, caller)

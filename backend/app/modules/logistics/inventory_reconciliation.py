@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 
 from fastapi import status
@@ -10,18 +10,26 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
-from app.db.enums import InventoryMovementType
+from app.db.enums import InventoryMovementType, UserRole
 from app.modules.inventory.models import Inventory
-from app.modules.logistics.models import InventoryFulfilmentMovement, ShipmentItem
+from app.modules.logistics.models import InventoryFulfilmentMovement, Shipment, ShipmentItem
+from app.modules.logistics.schemas import InventoryMovementResponse
+from app.modules.organizations.dependencies import CallerContext
 from app.modules.procurement_network.models import PurchaseOrderItem
 from app.modules.suppliers.geo import is_postgresql_session
 
 
+def build_lock_inventory_statement(inventory_id: UUID, *, for_update: bool = True):
+    """Build SQLAlchemy select statement with optional PostgreSQL row-level FOR UPDATE lock."""
+    stmt = select(Inventory).where(Inventory.id == inventory_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    return stmt
+
+
 def _lock_inventory_row(db: Session, inventory_id: UUID) -> Inventory:
     """Acquire row-level lock on Inventory under PostgreSQL, or atomic transaction read on SQLite."""
-    stmt = select(Inventory).where(Inventory.id == inventory_id)
-    if is_postgresql_session(db):
-        stmt = stmt.with_for_update()
+    stmt = build_lock_inventory_statement(inventory_id, for_update=is_postgresql_session(db))
     inv = db.execute(stmt).scalar_one_or_none()
     if inv is None:
         raise AppException(
@@ -227,3 +235,55 @@ def restock_verified_return_for_item(
     )
     db.add(mv)
     return mv
+
+
+def list_shipment_inventory_movements(
+    db: Session,
+    shipment_id: UUID,
+    caller: CallerContext,
+) -> List[InventoryMovementResponse]:
+    """Return supplier-scoped stock ledger movements for a Shipment (hidden from buyers/outsiders)."""
+    shipment = db.get(Shipment, shipment_id)
+    if shipment is None:
+        raise AppException(status.HTTP_404_NOT_FOUND, "SHIPMENT_NOT_FOUND", "Shipment not found.")
+    if caller.role != UserRole.NETWORK_ADMIN and caller.organization_id != shipment.supplier_organization_id:
+        raise AppException(
+            status.HTTP_403_FORBIDDEN,
+            "SUPPLIER_OWNER_REQUIRED",
+            "Inventory stock movement audit logs are restricted to the supplying organization.",
+        )
+
+    ship_item_ids = list(
+        db.execute(select(ShipmentItem.id).where(ShipmentItem.shipment_id == shipment_id)).scalars().all()
+    )
+    if not ship_item_ids:
+        return []
+    rows = db.execute(
+        select(InventoryFulfilmentMovement)
+        .where(InventoryFulfilmentMovement.shipment_item_id.in_(ship_item_ids))
+        .order_by(InventoryFulfilmentMovement.created_at.asc())
+    ).scalars().all()
+    return [InventoryMovementResponse.model_validate(r) for r in rows]
+
+
+def list_inventory_fulfilment_movements(
+    db: Session,
+    inventory_id: UUID,
+    caller: CallerContext,
+) -> List[InventoryMovementResponse]:
+    """Return fulfilment ledger movements for a specific Inventory listing (owner-only)."""
+    inv = db.get(Inventory, inventory_id)
+    if inv is None:
+        raise AppException(status.HTTP_404_NOT_FOUND, "INVENTORY_NOT_FOUND", "Inventory listing not found.")
+    if caller.role != UserRole.NETWORK_ADMIN and caller.organization_id != inv.organization_id:
+        raise AppException(
+            status.HTTP_403_FORBIDDEN,
+            "INVENTORY_ACCESS_DENIED",
+            "You do not have permission to view this inventory ledger.",
+        )
+    rows = db.execute(
+        select(InventoryFulfilmentMovement)
+        .where(InventoryFulfilmentMovement.inventory_id == inventory_id)
+        .order_by(InventoryFulfilmentMovement.created_at.asc())
+    ).scalars().all()
+    return [InventoryMovementResponse.model_validate(r) for r in rows]
