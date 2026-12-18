@@ -16,6 +16,7 @@ from app.db.enums import QuotationStatus, RFQStatus, UserRole
 from app.modules.compatibility.schemas import CompatibilityClassification
 from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
+from app.modules.notifications.service import create_notification
 from app.modules.procurement_network.events import record_procurement_event
 from app.modules.procurement_network.models import Quotation, RFQ
 from app.modules.procurement_network.quotation_service import (
@@ -369,6 +370,26 @@ def select_winning_quotation(
             "rejected_quotation_ids": [str(rid) for rid in rejected_ids],
         },
     )
+    create_notification(
+        db,
+        organization_id=selected.supplier_organization_id,
+        notification_type="QUOTATION_ACCEPTED",
+        title=f"Quotation {selected.quotation_number} accepted",
+        message=f"Buyer accepted your quotation for {rfq.rfq_number}.",
+        reference_type="RFQ",
+        reference_id=rfq.id,
+    )
+    for other in quotes:
+        if other.id in rejected_ids:
+            create_notification(
+                db,
+                organization_id=other.supplier_organization_id,
+                notification_type="QUOTATION_REJECTED",
+                title=f"Quotation {other.quotation_number} not selected",
+                message=f"Buyer selected another quotation for {rfq.rfq_number}.",
+                reference_type="RFQ",
+                reference_id=rfq.id,
+            )
     db.commit()
 
     reloaded_rfq = db.execute(

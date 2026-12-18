@@ -23,6 +23,7 @@ from app.modules.inventory.models import Inventory
 from app.modules.normalization.models import Part
 from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
+from app.modules.notifications.service import create_notification
 from app.modules.procurement_network.events import record_procurement_event
 from app.modules.procurement_network.models import ProcurementEvent, RFQ, RFQTarget
 from app.modules.procurement_network.schemas import (
@@ -298,6 +299,17 @@ def create_rfq(db: Session, payload: RFQCreateRequest, caller: CallerContext) ->
         ),
         metadata={"target_count": len(payload.targets), "required_quantity": rfq.required_quantity},
     )
+    if payload.send_immediately:
+        for target_in in payload.targets:
+            create_notification(
+                db,
+                organization_id=target_in.supplier_organization_id,
+                notification_type="RFQ_RECEIVED",
+                title=f"New RFQ {rfq.rfq_number}: {rfq.requested_part_name}",
+                message=f"{buyer_org.name} requested {rfq.required_quantity} {rfq.unit}.",
+                reference_type="RFQ",
+                reference_id=rfq.id,
+            )
 
     db.commit()
     db.refresh(rfq)
@@ -348,6 +360,18 @@ def send_rfq(db: Session, rfq_id: UUID, caller: CallerContext) -> RFQResponse:
         new_status=RFQStatus.SENT.value,
         summary=f"Sent {rfq.rfq_number} to {len(rfq.targets)} verified supplier(s).",
     )
+    buyer_org = rfq.buyer_organization or db.get(Organization, rfq.buyer_organization_id)
+    buyer_label = buyer_org.name if buyer_org else "A buyer organization"
+    for t in rfq.targets:
+        create_notification(
+            db,
+            organization_id=t.supplier_organization_id,
+            notification_type="RFQ_RECEIVED",
+            title=f"New RFQ {rfq.rfq_number}: {rfq.requested_part_name}",
+            message=f"{buyer_label} requested {rfq.required_quantity} {rfq.unit}.",
+            reference_type="RFQ",
+            reference_id=rfq.id,
+        )
     db.commit()
     reloaded, _ = _load_rfq_for_access(db, rfq.id, caller)
     return _build_rfq_response(

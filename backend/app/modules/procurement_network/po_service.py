@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
 
 from fastapi import status
@@ -23,6 +23,7 @@ from app.modules.compatibility.schemas import CompatibilityClassification
 from app.modules.normalization.models import Part
 from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
+from app.modules.notifications.service import create_notification
 from app.modules.procurement_network.events import record_procurement_event
 from app.modules.procurement_network.models import (
     ProcurementEvent,
@@ -343,6 +344,16 @@ def create_purchase_order(
         summary=f"Created Purchase Order {po.order_number} ({currency} {total_amount} for {qty} {unit_label}).",
         metadata={"quotation_id": str(quotation_id) if quotation_id else None},
     )
+    if payload.submit_immediately:
+        create_notification(
+            db,
+            organization_id=supplier_org_id,
+            notification_type="PO_SUBMITTED",
+            title=f"New Purchase Order {po.order_number}",
+            message=f"{buyer_org.name} submitted PO {po.order_number} ({currency} {total_amount} for {qty} {unit_label}).",
+            reference_type="PURCHASE_ORDER",
+            reference_id=po.id,
+        )
     db.commit()
 
     reloaded = _load_po_with_access(db, po.id, caller)
@@ -436,6 +447,20 @@ def transition_purchase_order(
             "shipping_reference": payload.shipping_reference,
         },
     )
+    counterparty_org_id = (
+        po.supplier_organization_id
+        if caller.organization_id == po.buyer_organization_id
+        else po.buyer_organization_id
+    )
+    create_notification(
+        db,
+        organization_id=counterparty_org_id,
+        notification_type=f"PO_{target.value}",
+        title=f"PO {po.order_number} updated to {target.value}",
+        message=summary,
+        reference_type="PURCHASE_ORDER",
+        reference_id=po.id,
+    )
     db.commit()
     reloaded = _load_po_with_access(db, po.id, caller)
     return _build_po_response(db, reloaded)
@@ -444,6 +469,20 @@ def transition_purchase_order(
 def get_purchase_order_detail(db: Session, po_id: UUID, caller: CallerContext) -> PurchaseOrderResponse:
     po = _load_po_with_access(db, po_id, caller)
     return _build_po_response(db, po)
+
+
+def get_purchase_order_timeline(db: Session, po_id: UUID, caller: CallerContext) -> List[ProcurementEventResponse]:
+    """Return combined chronological events from linked RFQ (if any) and Purchase Order."""
+    po = _load_po_with_access(db, po_id, caller)
+    filters = [
+        (ProcurementEvent.entity_type == "PURCHASE_ORDER") & (ProcurementEvent.entity_id == po.id)
+    ]
+    if po.rfq_id is not None:
+        filters.append((ProcurementEvent.entity_type == "RFQ") & (ProcurementEvent.entity_id == po.rfq_id))
+    rows = db.execute(
+        select(ProcurementEvent).where(or_(*filters)).order_by(ProcurementEvent.created_at.asc())
+    ).scalars().all()
+    return [ProcurementEventResponse.model_validate(r) for r in rows]
 
 
 def list_purchase_orders(

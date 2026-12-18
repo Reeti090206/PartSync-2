@@ -16,6 +16,7 @@ from app.modules.procurement_network import (
     rfq_service,
 )
 from app.modules.procurement_network.schemas import (
+    ProcurementEventResponse,
     PurchaseOrderCreateRequest,
     PurchaseOrderListResponse,
     PurchaseOrderResponse,
@@ -450,3 +451,21 @@ def transition_purchase_order(
     caller: CallerContext = Depends(_require_caller),
 ) -> PurchaseOrderResponse:
     return po_service.transition_purchase_order(db, po_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/purchase-orders/{po_id}/timeline",
+    response_model=list[ProcurementEventResponse],
+    summary="Get full combined RFQ-to-PO procurement timeline for a Purchase Order",
+)
+@router.get(
+    "/api/purchase-orders/{po_id}/timeline",
+    response_model=list[ProcurementEventResponse],
+    include_in_schema=False,
+)
+def get_purchase_order_timeline(
+    po_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[ProcurementEventResponse]:
+    return po_service.get_purchase_order_timeline(db, po_id, caller)

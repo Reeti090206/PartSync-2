@@ -25,6 +25,7 @@ from app.modules.inventory.models import Inventory
 from app.modules.normalization.models import Part
 from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
+from app.modules.notifications.service import create_notification
 from app.modules.procurement_network.events import record_procurement_event
 from app.modules.procurement_network.models import Quotation, QuotationVersion, RFQ, RFQTarget
 from app.modules.procurement_network.schemas import (
@@ -264,6 +265,16 @@ def submit_or_revise_rfq_quotation(
             summary=f"Supplier submitted quotation {quotation.quotation_number} ({payload.currency} {payload.unit_price} x {payload.offered_quantity}).",
             metadata={"quotation_id": str(quotation.id), "version": 1},
         )
+        sup_org = db.get(Organization, caller.organization_id)
+        create_notification(
+            db,
+            organization_id=rfq.buyer_organization_id,
+            notification_type="QUOTATION_RECEIVED",
+            title=f"Quotation {quotation.quotation_number} received",
+            message=f"{sup_org.name if sup_org else 'Supplier'} quoted {payload.currency} {payload.unit_price} x {payload.offered_quantity} on {rfq.rfq_number}.",
+            reference_type="RFQ",
+            reference_id=rfq.id,
+        )
         db.commit()
     else:
         if existing.status != QuotationStatus.PENDING or _is_quotation_expired(existing, now):
@@ -319,6 +330,16 @@ def submit_or_revise_rfq_quotation(
             new_status=f"v{next_version}",
             summary=f"Supplier revised quotation {existing.quotation_number} to v{next_version}.",
             metadata={"quotation_id": str(existing.id), "version": next_version},
+        )
+        sup_org = db.get(Organization, caller.organization_id)
+        create_notification(
+            db,
+            organization_id=rfq.buyer_organization_id,
+            notification_type="QUOTATION_REVISED",
+            title=f"Quotation {existing.quotation_number} revised (v{next_version})",
+            message=f"{sup_org.name if sup_org else 'Supplier'} updated quote on {rfq.rfq_number} to {payload.currency} {payload.unit_price}.",
+            reference_type="RFQ",
+            reference_id=rfq.id,
         )
         db.commit()
         quotation = existing
