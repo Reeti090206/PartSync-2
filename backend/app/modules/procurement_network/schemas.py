@@ -1,10 +1,11 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.db.enums import RFQStatus, RFQTargetStatus, RequestUrgency
+from app.db.enums import PartCondition, QuotationStatus, RFQStatus, RFQTargetStatus, RequestUrgency
 
 
 class RFQTargetInput(BaseModel):
@@ -122,6 +123,96 @@ class RFQListResponse(BaseModel):
     """Paginated RFQ listing."""
 
     items: List[RFQResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class QuotationSubmitRequest(BaseModel):
+    """Create or revise a supplier quotation for an active targeted RFQ."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    part_id: Optional[UUID] = None
+    source_inventory_id: Optional[UUID] = None
+    compatibility_classification: Optional[str] = Field(default=None, max_length=40)
+    unit_price: Decimal = Field(gt=0, decimal_places=2, max_digits=12)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    offered_quantity: int = Field(gt=0, le=1000000)
+    lead_time_days: int = Field(default=1, ge=0, le=3650)
+    condition: PartCondition = PartCondition.NEW
+    warranty_terms: Optional[str] = Field(default=None, max_length=500)
+    notes: Optional[str] = Field(default=None, max_length=3000)
+    valid_until: datetime
+
+    @field_validator("currency")
+    @classmethod
+    def _upper_currency(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if len(cleaned) != 3 or not cleaned.isalpha():
+            raise ValueError("currency must be a 3-letter ISO currency code (e.g. INR, USD, EUR).")
+        return cleaned
+
+
+class QuotationVersionResponse(BaseModel):
+    """Immutable historical snapshot of a quotation version."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    quotation_id: UUID
+    version_number: int
+    submitted_by_user_id: UUID
+    compatibility_classification: str
+    unit_price: Decimal
+    currency: str
+    offered_quantity: int
+    lead_time_days: int
+    condition: PartCondition
+    warranty_terms: Optional[str] = None
+    notes: Optional[str] = None
+    valid_until: datetime
+    created_at: datetime
+
+
+class QuotationResponse(BaseModel):
+    """Supplier quotation view including immutable version history and expiry flag."""
+
+    id: UUID
+    quotation_number: str
+    rfq_id: UUID
+    rfq_number: str
+    rfq_target_id: UUID
+    buyer_organization_id: UUID
+    supplier_organization_id: UUID
+    supplier_name: str
+    supplier_city: Optional[str] = None
+    submitted_by_user_id: UUID
+    part_id: Optional[UUID] = None
+    source_inventory_id: Optional[UUID] = None
+    compatibility_classification: str
+    unit_price: Decimal
+    currency: str
+    offered_quantity: int
+    total_price: Decimal
+    lead_time_days: int
+    condition: PartCondition
+    warranty_terms: Optional[str] = None
+    notes: Optional[str] = None
+    valid_until: datetime
+    is_expired: bool
+    status: QuotationStatus
+    current_version: int
+    created_at: datetime
+    updated_at: datetime
+    versions: List[QuotationVersionResponse] = Field(default_factory=list)
+
+
+class QuotationListResponse(BaseModel):
+    """Paginated quotations list."""
+
+    items: List[QuotationResponse]
     total: int
     page: int
     page_size: int

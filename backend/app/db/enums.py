@@ -156,3 +156,11 @@ class RFQTargetStatus(str, Enum):
     QUOTED = "QUOTED"
     DECLINED = "DECLINED"
     EXPIRED = "EXPIRED"
+
+
+class QuotationStatus(str, Enum):
+    PENDING = "PENDING"
+    ACCEPTED = "ACCEPTED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+    WITHDRAWN = "WITHDRAWN"

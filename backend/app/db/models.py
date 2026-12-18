@@ -15,6 +15,8 @@ from app.modules.procurement.models import (
 )
 from app.modules.procurement_network.models import (
     ProcurementEvent,
+    Quotation,
+    QuotationVersion,
     RFQ,
     RFQTarget,
 )
@@ -37,4 +39,6 @@ __all__ = [
     "RFQ",
     "RFQTarget",
     "ProcurementEvent",
+    "Quotation",
+    "QuotationVersion",
 ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -21,7 +23,13 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, UUIDPrimaryKeyMixin
-from app.db.enums import RFQStatus, RFQTargetStatus, RequestUrgency
+from app.db.enums import (
+    PartCondition,
+    QuotationStatus,
+    RFQStatus,
+    RFQTargetStatus,
+    RequestUrgency,
+)
 
 
 def _utcnow() -> datetime:
@@ -195,3 +203,141 @@ class ProcurementEvent(UUIDPrimaryKeyMixin, Base):
         default=_utcnow,
         server_default=func.now(),
     )
+
+
+class Quotation(UUIDPrimaryKeyMixin, Base):
+    """Supplier quotation responding to a targeted buyer RFQ with version tracking."""
+
+    __tablename__ = "quotations"
+    __table_args__ = (
+        CheckConstraint("unit_price > 0", name="ck_quotations_unit_price_positive"),
+        CheckConstraint("offered_quantity > 0", name="ck_quotations_qty_positive"),
+        CheckConstraint("lead_time_days >= 0", name="ck_quotations_lead_time_non_negative"),
+        UniqueConstraint("rfq_id", "supplier_organization_id", name="uq_quotations_rfq_supplier"),
+        Index("idx_quotations_rfq_status", "rfq_id", "status"),
+        Index("idx_quotations_supplier_status", "supplier_organization_id", "status"),
+    )
+
+    quotation_number: Mapped[str] = mapped_column(String(40), nullable=False, unique=True, index=True)
+    rfq_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("rfqs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rfq_target_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("rfq_targets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    supplier_organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    submitted_by_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    part_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("parts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_inventory_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("inventory.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    compatibility_classification: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="EXACT",
+        server_default="EXACT",
+    )
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR", server_default="INR")
+    offered_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    lead_time_days: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    condition: Mapped[PartCondition] = mapped_column(
+        SAEnum(PartCondition, name="part_condition_enum", native_enum=False, length=30),
+        nullable=False,
+        default=PartCondition.NEW,
+        server_default=PartCondition.NEW.value,
+    )
+    warranty_terms: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[QuotationStatus] = mapped_column(
+        SAEnum(QuotationStatus, name="quotation_status_enum", native_enum=False, length=20),
+        nullable=False,
+        default=QuotationStatus.PENDING,
+        server_default=QuotationStatus.PENDING.value,
+    )
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    rfq: Mapped["RFQ"] = relationship("RFQ", foreign_keys=[rfq_id])
+    rfq_target: Mapped["RFQTarget"] = relationship("RFQTarget", foreign_keys=[rfq_target_id])
+    supplier_organization = relationship("Organization", foreign_keys=[supplier_organization_id])
+    submitted_by_user = relationship("User", foreign_keys=[submitted_by_user_id])
+    part = relationship("Part", foreign_keys=[part_id])
+    versions: Mapped[List["QuotationVersion"]] = relationship(
+        back_populates="quotation",
+        cascade="all, delete-orphan",
+        order_by="QuotationVersion.version_number",
+    )
+
+
+class QuotationVersion(UUIDPrimaryKeyMixin, Base):
+    """Immutable historical snapshot created on each quotation submission or revision."""
+
+    __tablename__ = "quotation_versions"
+    __table_args__ = (
+        UniqueConstraint("quotation_id", "version_number", name="uq_quotation_versions_num"),
+        Index("idx_quotation_versions_quote", "quotation_id", "version_number"),
+    )
+
+    quotation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("quotations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    submitted_by_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    compatibility_classification: Mapped[str] = mapped_column(String(40), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    offered_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    lead_time_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    condition: Mapped[PartCondition] = mapped_column(
+        SAEnum(PartCondition, name="part_condition_enum", native_enum=False, length=30),
+        nullable=False,
+    )
+    warranty_terms: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+    quotation: Mapped["Quotation"] = relationship(back_populates="versions")

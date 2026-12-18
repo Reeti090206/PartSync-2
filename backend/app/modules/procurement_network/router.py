@@ -4,13 +4,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.db.enums import RFQStatus
+from app.db.enums import QuotationStatus, RFQStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.organizations.dependencies import CallerContext
-from app.modules.procurement_network import rfq_service
+from app.modules.procurement_network import quotation_service, rfq_service
 from app.modules.procurement_network.schemas import (
+    QuotationListResponse,
+    QuotationResponse,
+    QuotationSubmitRequest,
     RFQActionNoteRequest,
     RFQCreateRequest,
     RFQListResponse,
@@ -167,3 +170,125 @@ def decline_rfq(
     caller: CallerContext = Depends(_require_caller),
 ) -> RFQResponse:
     return rfq_service.decline_rfq_as_supplier(db, rfq_id, caller, payload)
+
+
+@router.post(
+    "/api/v1/rfqs/{rfq_id}/quotations",
+    response_model=QuotationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit or revise a supplier quotation for a targeted RFQ",
+)
+@router.post(
+    "/api/rfqs/{rfq_id}/quotations",
+    response_model=QuotationResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+def submit_rfq_quotation(
+    rfq_id: UUID,
+    payload: QuotationSubmitRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationResponse:
+    return quotation_service.submit_or_revise_rfq_quotation(db, rfq_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/rfqs/{rfq_id}/quotations",
+    response_model=list[QuotationResponse],
+    summary="List quotations for an RFQ (buyers see all; suppliers see only their own)",
+)
+@router.get(
+    "/api/rfqs/{rfq_id}/quotations",
+    response_model=list[QuotationResponse],
+    include_in_schema=False,
+)
+def list_rfq_quotations(
+    rfq_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[QuotationResponse]:
+    return quotation_service.list_rfq_quotations(db, rfq_id, caller)
+
+
+@router.get(
+    "/api/v1/quotations",
+    response_model=QuotationListResponse,
+    summary="List quotations for authenticated organization",
+)
+@router.get(
+    "/api/quotations",
+    response_model=QuotationListResponse,
+    include_in_schema=False,
+)
+def list_quotations(
+    role_view: str = Query(default="all", pattern="^(all|buyer|supplier)$"),
+    status_filter: Optional[QuotationStatus] = Query(default=None, alias="status"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationListResponse:
+    return quotation_service.list_my_quotations(
+        db,
+        caller,
+        role_view=role_view,
+        status_filter=status_filter,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/api/v1/quotations/{quotation_id}",
+    response_model=QuotationResponse,
+    summary="Get quotation detail with immutable version history",
+)
+@router.get(
+    "/api/quotations/{quotation_id}",
+    response_model=QuotationResponse,
+    include_in_schema=False,
+)
+def get_quotation(
+    quotation_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationResponse:
+    return quotation_service.get_quotation_detail(db, quotation_id, caller)
+
+
+@router.put(
+    "/api/v1/quotations/{quotation_id}",
+    response_model=QuotationResponse,
+    summary="Revise an active PENDING supplier quotation (preserves immutable history)",
+)
+@router.put(
+    "/api/quotations/{quotation_id}",
+    response_model=QuotationResponse,
+    include_in_schema=False,
+)
+def revise_quotation(
+    quotation_id: UUID,
+    payload: QuotationSubmitRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationResponse:
+    return quotation_service.revise_quotation_by_id(db, quotation_id, payload, caller)
+
+
+@router.post(
+    "/api/v1/quotations/{quotation_id}/withdraw",
+    response_model=QuotationResponse,
+    summary="Withdraw an active PENDING quotation as the submitting supplier",
+)
+@router.post(
+    "/api/quotations/{quotation_id}/withdraw",
+    response_model=QuotationResponse,
+    include_in_schema=False,
+)
+def withdraw_quotation(
+    quotation_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> QuotationResponse:
+    return quotation_service.withdraw_quotation(db, quotation_id, caller)

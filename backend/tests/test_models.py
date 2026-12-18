@@ -45,6 +45,8 @@ EXPECTED_TABLES = {
     "rfqs",
     "rfq_targets",
     "procurement_events",
+    "quotations",
+    "quotation_versions",
 }
 
 
