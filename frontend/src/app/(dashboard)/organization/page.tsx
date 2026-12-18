@@ -28,6 +28,7 @@ import {
   LoadingState,
   Spinner,
 } from "@/components/ui/states";
+import { SupplierProfileSettingsCard } from "@/components/suppliers/supplier-profile-settings-card";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError } from "@/lib/api";
 import { formatOrgType, getVerificationBadgeVariant } from "@/lib/auth";
@@ -457,6 +458,8 @@ export default function OrganizationProfilePage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <SupplierProfileSettingsCard />
     </div>
   );
 }

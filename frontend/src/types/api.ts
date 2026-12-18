@@ -315,3 +315,500 @@ export interface ImportExecuteRequest {
   quantity_mode?: ImportQuantityMode;
   idempotency_key?: string;
 }
+
+// ---------- Phase 6: Supplier Discovery, RFQs, Quotations, Purchase Orders & Notifications ----------
+
+export type CompatibilityClassification =
+  | "EXACT"
+  | "POTENTIAL_ALTERNATIVE"
+  | "RELATED"
+  | "INCOMPATIBLE";
+
+export type SearchMatchTier =
+  | "CANONICAL_PART_NUMBER"
+  | "REGISTERED_ALIAS"
+  | "MANUFACTURER_QUALIFIED"
+  | "FULL_TEXT"
+  | "FUZZY";
+
+export interface SupplierStatistics {
+  active_verified_listings: number;
+  total_free_units: number;
+  distinct_verified_parts: number;
+  last_inventory_updated_at?: string | null;
+}
+
+export interface SupplierResponseMetrics {
+  rfqs_received: number;
+  quotations_submitted: number;
+  response_rate?: number | null;
+  avg_response_hours?: number | null;
+}
+
+export interface SupplierProfilePublic {
+  id: string;
+  name: string;
+  org_type: OrgType;
+  verification_status: VerificationStatus;
+  is_discoverable: boolean;
+  public_description?: string | null;
+  supplier_categories: string[];
+  supported_manufacturers: string[];
+  city: string;
+  state: string;
+  country: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  coordinates_hidden: boolean;
+  distance_km?: number | null;
+  public_contact_email?: string | null;
+  public_contact_phone?: string | null;
+  statistics: SupplierStatistics;
+  response_metrics?: SupplierResponseMetrics | null;
+  is_synthetic: boolean;
+}
+
+export interface SupplierProfileSelfResponse extends SupplierProfilePublic {
+  hide_exact_coordinates: boolean;
+  show_public_contact: boolean;
+  actual_latitude: number;
+  actual_longitude: number;
+  updated_at: string;
+}
+
+export interface SupplierProfileUpdateRequest {
+  is_discoverable?: boolean;
+  public_description?: string | null;
+  supplier_categories?: string[];
+  supported_manufacturers?: string[];
+  hide_exact_coordinates?: boolean;
+  show_public_contact?: boolean;
+  public_contact_email?: string | null;
+  public_contact_phone?: string | null;
+}
+
+export interface SupplierDiscoveryResponse {
+  items: SupplierProfilePublic[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  applied_filters: Record<string, unknown>;
+}
+
+export interface CanonicalPartSummary {
+  id: string;
+  canonical_part_number: string;
+  name: string;
+  category: string;
+  manufacturer?: string | null;
+  description?: string | null;
+  specs: Record<string, unknown>;
+  aliases: string[];
+  is_synthetic: boolean;
+}
+
+export interface SupplierRankSignal {
+  signal: string;
+  raw_value: number;
+  weight: number;
+  contribution: number;
+  available: boolean;
+  detail: string;
+}
+
+export interface SupplierSeparatedDimensions {
+  supplier_relevance_score: number;
+  compatibility_classification: CompatibilityClassification;
+  is_valid_alternative: boolean;
+  requires_engineering_validation: boolean;
+  free_quantity: number;
+  distance_km?: number | null;
+  unit_price?: string | number | null;
+  currency?: string | null;
+  freshness_status: string;
+  verified_supplier: boolean;
+  response_rate?: number | null;
+}
+
+export interface SupplierRankingBreakdown {
+  final_score: number;
+  is_probability: boolean;
+  score_note: string;
+  dimensions: SupplierSeparatedDimensions;
+  signals: SupplierRankSignal[];
+  reasons: string[];
+  warnings: string[];
+}
+
+export interface StockDiscoveryOffer {
+  supplier: SupplierProfilePublic;
+  part: CanonicalPartSummary;
+  inventory_id: string;
+  free_quantity: number;
+  unit: string;
+  condition: PartCondition;
+  unit_price?: string | number | null;
+  currency?: string | null;
+  last_verified_at: string;
+  freshness_status: string;
+  location_label: string;
+  distance_km?: number | null;
+  match_tier: SearchMatchTier;
+  compatibility_classification: CompatibilityClassification;
+  is_valid_alternative: boolean;
+  requires_engineering_validation: boolean;
+  is_fuzzy_match: boolean;
+  compatibility_note: string;
+  is_own_organization: boolean;
+  ranking_explanation?: SupplierRankingBreakdown | null;
+  other_matching_listings_count: number;
+}
+
+export interface StockDiscoveryRequest {
+  query?: string | null;
+  manufacturer?: string | null;
+  category?: string | null;
+  target_part_id?: string | null;
+  min_quantity?: number;
+  condition?: PartCondition | null;
+  lat?: number | null;
+  lon?: number | null;
+  radius_km?: number | null;
+  use_my_location?: boolean;
+  city?: string | null;
+  exact_only?: boolean;
+  exclude_incompatible?: boolean;
+  include_own_organization?: boolean;
+  deduplicate_by_supplier?: boolean;
+  sort_by?: "recommended" | "relevance" | "distance" | "quantity" | "price";
+  page?: number;
+  page_size?: number;
+}
+
+export interface StockDiscoveryResponse {
+  query_original?: string | null;
+  query_normalized?: string | null;
+  exact_match_found: boolean;
+  items: StockDiscoveryOffer[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  applied_filters: Record<string, unknown>;
+}
+
+export type RequestUrgency = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type RFQStatus = "DRAFT" | "SENT" | "RESPONSES_RECEIVED" | "CLOSED" | "CANCELLED";
+export type RFQTargetStatus = "PENDING" | "QUOTED" | "DECLINED" | "EXPIRED";
+
+export interface RFQTargetInput {
+  supplier_organization_id: string;
+  source_inventory_id?: string | null;
+}
+
+export interface RFQCreateRequest {
+  part_id?: string | null;
+  requested_part_number?: string | null;
+  requested_part_name?: string | null;
+  requested_manufacturer?: string | null;
+  required_quantity: number;
+  unit?: string;
+  required_delivery_date?: string | null;
+  delivery_city?: string | null;
+  delivery_state?: string | null;
+  delivery_country?: string | null;
+  technical_notes?: string | null;
+  urgency?: RequestUrgency;
+  expires_at?: string | null;
+  targets: RFQTargetInput[];
+  send_immediately?: boolean;
+  idempotency_key?: string | null;
+}
+
+export interface RFQTargetResponse {
+  id: string;
+  supplier_organization_id: string;
+  supplier_name: string;
+  supplier_city?: string | null;
+  supplier_state?: string | null;
+  source_inventory_id?: string | null;
+  target_status: RFQTargetStatus;
+  invited_at?: string | null;
+  responded_at?: string | null;
+  supplier_notes?: string | null;
+}
+
+export interface ProcurementEventResponse {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  organization_id?: string | null;
+  actor_user_id?: string | null;
+  event_type: string;
+  previous_status?: string | null;
+  new_status?: string | null;
+  summary: string;
+  metadata_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface RFQResponse {
+  id: string;
+  rfq_number: string;
+  buyer_organization_id: string;
+  buyer_organization_name: string;
+  created_by_user_id: string;
+  part_id?: string | null;
+  requested_part_number?: string | null;
+  requested_part_name: string;
+  requested_manufacturer?: string | null;
+  required_quantity: number;
+  unit: string;
+  required_delivery_date?: string | null;
+  delivery_city?: string | null;
+  delivery_state?: string | null;
+  delivery_country?: string | null;
+  technical_notes?: string | null;
+  urgency: RequestUrgency;
+  status: RFQStatus;
+  expires_at?: string | null;
+  sent_at?: string | null;
+  closed_at?: string | null;
+  selected_quotation_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  targets: RFQTargetResponse[];
+  events: ProcurementEventResponse[];
+}
+
+export interface RFQListResponse {
+  items: RFQResponse[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export type QuotationStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN";
+
+export interface QuotationSubmitRequest {
+  part_id?: string | null;
+  source_inventory_id?: string | null;
+  compatibility_classification?: string | null;
+  unit_price: number;
+  currency?: string;
+  offered_quantity: number;
+  lead_time_days: number;
+  condition?: PartCondition;
+  warranty_terms?: string | null;
+  notes?: string | null;
+  valid_until: string;
+}
+
+export interface QuotationVersionResponse {
+  id: string;
+  quotation_id: string;
+  version_number: number;
+  submitted_by_user_id: string;
+  compatibility_classification: string;
+  unit_price: string | number;
+  currency: string;
+  offered_quantity: number;
+  lead_time_days: number;
+  condition: PartCondition;
+  warranty_terms?: string | null;
+  notes?: string | null;
+  valid_until: string;
+  created_at: string;
+}
+
+export interface QuotationResponse {
+  id: string;
+  quotation_number: string;
+  rfq_id: string;
+  rfq_number: string;
+  rfq_target_id: string;
+  buyer_organization_id: string;
+  supplier_organization_id: string;
+  supplier_name: string;
+  supplier_city?: string | null;
+  submitted_by_user_id: string;
+  part_id?: string | null;
+  source_inventory_id?: string | null;
+  compatibility_classification: string;
+  unit_price: string | number;
+  currency: string;
+  offered_quantity: number;
+  total_price: string | number;
+  lead_time_days: number;
+  condition: PartCondition;
+  warranty_terms?: string | null;
+  notes?: string | null;
+  valid_until: string;
+  is_expired: boolean;
+  status: QuotationStatus;
+  current_version: number;
+  created_at: string;
+  updated_at: string;
+  versions: QuotationVersionResponse[];
+}
+
+export interface QuotationListResponse {
+  items: QuotationResponse[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface QuoteComparisonItem {
+  quotation: QuotationResponse;
+  meets_required_quantity: boolean;
+  distance_km?: number | null;
+  is_compatible_exact: boolean;
+  is_incompatible: boolean;
+  requires_engineering_validation: boolean;
+  is_eligible_for_selection: boolean;
+  ineligible_reason?: string | null;
+  warnings: string[];
+  highlights: string[];
+}
+
+export interface QuoteComparisonResponse {
+  rfq_id: string;
+  rfq_number: string;
+  required_quantity: number;
+  unit: string;
+  currencies_present: string[];
+  currency_mismatch: boolean;
+  currency_note?: string | null;
+  lowest_unit_price_by_currency: Record<string, string>;
+  lowest_total_price_by_currency: Record<string, string>;
+  fastest_lead_time_quotation_id?: string | null;
+  recommended_quotation_id?: string | null;
+  recommendation_summary: string;
+  items: QuoteComparisonItem[];
+}
+
+export interface SelectQuotationRequest {
+  quotation_id: string;
+  selection_note?: string | null;
+  engineering_validation_confirmed?: boolean;
+}
+
+export interface SelectQuotationResponse {
+  rfq: RFQResponse;
+  selected_quotation: QuotationResponse;
+  rejected_quotation_ids: string[];
+}
+
+export type PurchaseOrderStatus =
+  | "DRAFT"
+  | "SUBMITTED"
+  | "ACKNOWLEDGED"
+  | "PROCESSING"
+  | "SHIPPED"
+  | "DELIVERED"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "REJECTED";
+
+export interface PurchaseOrderCreateRequest {
+  quotation_id?: string | null;
+  supplier_organization_id?: string | null;
+  part_id?: string | null;
+  part_number_snapshot?: string | null;
+  part_name_snapshot?: string | null;
+  quantity?: number | null;
+  unit?: string;
+  unit_price?: number | null;
+  currency?: string;
+  condition?: PartCondition;
+  delivery_city?: string | null;
+  delivery_state?: string | null;
+  delivery_country?: string | null;
+  delivery_address?: string | null;
+  notes?: string | null;
+  submit_immediately?: boolean;
+  idempotency_key?: string | null;
+}
+
+export interface PurchaseOrderTransitionRequest {
+  target_status: PurchaseOrderStatus;
+  reason?: string | null;
+  carrier_name?: string | null;
+  shipping_reference?: string | null;
+  expected_delivery_date?: string | null;
+}
+
+export interface PurchaseOrderResponse {
+  id: string;
+  order_number: string;
+  buyer_organization_id: string;
+  buyer_organization_name: string;
+  supplier_organization_id: string;
+  supplier_organization_name: string;
+  created_by_user_id: string;
+  rfq_id?: string | null;
+  quotation_id?: string | null;
+  part_id?: string | null;
+  part_number_snapshot?: string | null;
+  part_name_snapshot: string;
+  quantity: number;
+  unit: string;
+  unit_price: string | number;
+  total_amount: string | number;
+  currency: string;
+  condition: PartCondition;
+  delivery_city?: string | null;
+  delivery_state?: string | null;
+  delivery_country?: string | null;
+  delivery_address?: string | null;
+  notes?: string | null;
+  carrier_name?: string | null;
+  shipping_reference?: string | null;
+  expected_delivery_date?: string | null;
+  status: PurchaseOrderStatus;
+  submitted_at?: string | null;
+  acknowledged_at?: string | null;
+  shipped_at?: string | null;
+  delivered_at?: string | null;
+  completed_at?: string | null;
+  cancelled_at?: string | null;
+  rejected_at?: string | null;
+  cancellation_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  events: ProcurementEventResponse[];
+}
+
+export interface PurchaseOrderListResponse {
+  items: PurchaseOrderResponse[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface NotificationResponse {
+  id: string;
+  organization_id: string;
+  user_id?: string | null;
+  notification_type: string;
+  title: string;
+  message: string;
+  reference_type?: string | null;
+  reference_id?: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationResponse[];
+  unread_count: number;
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
