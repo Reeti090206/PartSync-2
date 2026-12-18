@@ -194,6 +194,8 @@ export function AppShell({ children, user = null, onLogout }: AppShellProps) {
         router.push(`/rfqs/${notif.reference_id}`);
       } else if (notif.reference_type === "PURCHASE_ORDER" && notif.reference_id) {
         router.push(`/orders/${notif.reference_id}`);
+      } else if (notif.reference_type === "SHIPMENT" && notif.reference_id) {
+        router.push(`/shipments/${notif.reference_id}`);
       }
     } catch {
       // ignore transient error

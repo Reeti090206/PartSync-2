@@ -1,6 +1,14 @@
 import { clearStoredToken, getStoredToken } from "@/lib/auth";
 import type {
   ApiErrorBody,
+  BackorderCancelRequest,
+  CarrierAdapterInfoResponse,
+  DeliveryConfirmRequest,
+  DeliveryConfirmationResponse,
+  DeliveryExceptionCreateRequest,
+  DeliveryExceptionResolveRequest,
+  DeliveryExceptionResponse,
+  EligiblePurchaseOrderListResponse,
   HealthResponse,
   ImportColumnMappingUpdateRequest,
   ImportExecuteRequest,
@@ -12,6 +20,8 @@ import type {
   ImportRowReviewRequest,
   ImportRowValidationStatus,
   ImportWorkflowStatus,
+  InventoryMovementResponse,
+  ManualTrackingUpdateRequest,
   NotificationListResponse,
   NotificationResponse,
   OrganizationCreateRequest,
@@ -23,6 +33,7 @@ import type {
   PaginatedResponse,
   ProcurementEventResponse,
   PurchaseOrderCreateRequest,
+  PurchaseOrderFulfilmentResponse,
   PurchaseOrderListResponse,
   PurchaseOrderResponse,
   PurchaseOrderStatus,
@@ -38,6 +49,13 @@ import type {
   RFQStatus,
   SelectQuotationRequest,
   SelectQuotationResponse,
+  ShipmentCreateRequest,
+  ShipmentDispatchRequest,
+  ShipmentListResponse,
+  ShipmentMilestoneResponse,
+  ShipmentResponse,
+  ShipmentStatus,
+  ShipmentStatusUpdateRequest,
   StockDiscoveryRequest,
   StockDiscoveryResponse,
   SupplierDiscoveryResponse,
@@ -723,6 +741,144 @@ export const api = {
       apiRequest<{ alerts_created: number }>(
         `/notifications/check-expiring-quotes?within_hours=${withinHours}`,
         { method: "POST" }
+      ),
+  },
+
+  logistics: {
+    eligiblePurchaseOrders: (params?: { page?: number; page_size?: number }) => {
+      const search = new URLSearchParams();
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<EligiblePurchaseOrderListResponse>(
+        `/logistics/eligible-purchase-orders${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    carriers: () =>
+      apiRequest<CarrierAdapterInfoResponse[]>("/logistics/carriers", {
+        method: "GET",
+      }),
+
+    poFulfilment: (poId: string) =>
+      apiRequest<PurchaseOrderFulfilmentResponse>(
+        `/purchase-orders/${poId}/fulfilment`,
+        { method: "GET" }
+      ),
+
+    cancelBackorder: (poId: string, payload: BackorderCancelRequest) =>
+      apiRequest<PurchaseOrderFulfilmentResponse>(
+        `/purchase-orders/${poId}/cancel-backorder`,
+        { method: "POST", body: payload }
+      ),
+
+    listShipments: (params?: {
+      role_view?: "all" | "buyer" | "supplier";
+      status?: ShipmentStatus;
+      purchase_order_id?: string;
+      q?: string;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.role_view) search.set("role_view", params.role_view);
+      if (params?.status) search.set("status", params.status);
+      if (params?.purchase_order_id) {
+        search.set("purchase_order_id", params.purchase_order_id);
+      }
+      if (params?.q) search.set("q", params.q);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<ShipmentListResponse>(
+        `/shipments${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    createShipment: (payload: ShipmentCreateRequest) =>
+      apiRequest<ShipmentResponse>("/shipments", {
+        method: "POST",
+        body: payload,
+      }),
+
+    getShipment: (shipmentId: string) =>
+      apiRequest<ShipmentResponse>(`/shipments/${shipmentId}`, {
+        method: "GET",
+      }),
+
+    dispatchShipment: (shipmentId: string, payload: ShipmentDispatchRequest) =>
+      apiRequest<ShipmentResponse>(`/shipments/${shipmentId}/dispatch`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    addTrackingEvent: (
+      shipmentId: string,
+      payload: ManualTrackingUpdateRequest
+    ) =>
+      apiRequest<ShipmentResponse>(`/shipments/${shipmentId}/tracking-events`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    transitionStatus: (
+      shipmentId: string,
+      payload: ShipmentStatusUpdateRequest
+    ) =>
+      apiRequest<ShipmentResponse>(`/shipments/${shipmentId}/status`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    milestones: (shipmentId: string) =>
+      apiRequest<ShipmentMilestoneResponse[]>(
+        `/shipments/${shipmentId}/milestones`,
+        { method: "GET" }
+      ),
+
+    confirmDelivery: (shipmentId: string, payload: DeliveryConfirmRequest) =>
+      apiRequest<ShipmentResponse>(
+        `/shipments/${shipmentId}/confirm-delivery`,
+        { method: "POST", body: payload }
+      ),
+
+    getDeliveryConfirmation: (shipmentId: string) =>
+      apiRequest<DeliveryConfirmationResponse>(
+        `/shipments/${shipmentId}/delivery-confirmation`,
+        { method: "GET" }
+      ),
+
+    reportException: (
+      shipmentId: string,
+      payload: DeliveryExceptionCreateRequest
+    ) =>
+      apiRequest<ShipmentResponse>(`/shipments/${shipmentId}/exceptions`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    listExceptions: (shipmentId: string) =>
+      apiRequest<DeliveryExceptionResponse[]>(
+        `/shipments/${shipmentId}/exceptions`,
+        { method: "GET" }
+      ),
+
+    resolveException: (
+      shipmentId: string,
+      exceptionId: string,
+      payload: DeliveryExceptionResolveRequest
+    ) =>
+      apiRequest<DeliveryExceptionResponse>(
+        `/shipments/${shipmentId}/exceptions/${exceptionId}/resolve`,
+        { method: "POST", body: payload }
+      ),
+
+    inventoryMovements: (shipmentId: string) =>
+      apiRequest<InventoryMovementResponse[]>(
+        `/shipments/${shipmentId}/inventory-movements`,
+        { method: "GET" }
       ),
   },
 };

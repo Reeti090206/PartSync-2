@@ -24,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, UUIDPrimaryKeyMixin
 from app.db.enums import (
+    FulfilmentStatus,
     PartCondition,
     PurchaseOrderStatus,
     QuotationStatus,
@@ -425,6 +426,12 @@ class PurchaseOrder(UUIDPrimaryKeyMixin, Base):
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    fulfilment_status: Mapped[FulfilmentStatus] = mapped_column(
+        SAEnum(FulfilmentStatus, name="fulfilment_status_enum", native_enum=False, length=30),
+        nullable=False,
+        default=FulfilmentStatus.UNFULFILLED,
+        server_default=FulfilmentStatus.UNFULFILLED.value,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -445,3 +452,80 @@ class PurchaseOrder(UUIDPrimaryKeyMixin, Base):
     rfq = relationship("RFQ", foreign_keys=[rfq_id])
     quotation = relationship("Quotation", foreign_keys=[quotation_id])
     part = relationship("Part", foreign_keys=[part_id])
+    items: Mapped[List["PurchaseOrderItem"]] = relationship(
+        back_populates="purchase_order",
+        cascade="all, delete-orphan",
+        order_by="PurchaseOrderItem.line_number",
+    )
+
+
+class PurchaseOrderItem(UUIDPrimaryKeyMixin, Base):
+    """Normalized Purchase Order line item tracking ordered, allocated, shipped, delivered, and backorder qty."""
+
+    __tablename__ = "purchase_order_items"
+    __table_args__ = (
+        CheckConstraint("ordered_quantity > 0", name="ck_po_items_ordered_positive"),
+        CheckConstraint("allocated_quantity >= 0", name="ck_po_items_allocated_non_neg"),
+        CheckConstraint("shipped_quantity >= 0", name="ck_po_items_shipped_non_neg"),
+        CheckConstraint("delivered_quantity >= 0", name="ck_po_items_delivered_non_neg"),
+        CheckConstraint("cancelled_quantity >= 0", name="ck_po_items_cancelled_non_neg"),
+        CheckConstraint("returned_quantity >= 0", name="ck_po_items_returned_non_neg"),
+        UniqueConstraint("purchase_order_id", "line_number", name="uq_po_items_line"),
+        Index("idx_po_items_po", "purchase_order_id"),
+        Index("idx_po_items_inventory", "source_inventory_id"),
+    )
+
+    purchase_order_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("purchase_orders.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    line_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    part_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("parts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_inventory_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("inventory.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    part_number_snapshot: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    part_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
+    ordered_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    allocated_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    shipped_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    delivered_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    cancelled_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    returned_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    unit: Mapped[str] = mapped_column(String(30), nullable=False, default="units", server_default="units")
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    condition: Mapped[PartCondition] = mapped_column(
+        SAEnum(PartCondition, name="part_condition_enum", native_enum=False, length=30),
+        nullable=False,
+        default=PartCondition.NEW,
+        server_default=PartCondition.NEW.value,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    purchase_order: Mapped["PurchaseOrder"] = relationship(back_populates="items")
+    part = relationship("Part", foreign_keys=[part_id])
+    source_inventory = relationship("Inventory", foreign_keys=[source_inventory_id])
+
+    @property
+    def outstanding_quantity(self) -> int:
+        active_committed = max(0, self.allocated_quantity + self.shipped_quantity - self.returned_quantity)
+        return max(0, self.ordered_quantity - self.cancelled_quantity - active_committed)

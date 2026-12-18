@@ -8,6 +8,7 @@ from app.db.session import check_database_health
 from app.modules.auth.router import router as auth_router
 from app.modules.imports.router import router as imports_router
 from app.modules.inventory.router import router as inventory_router
+from app.modules.logistics.router import router as logistics_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.organizations.router import router as organizations_router
 from app.modules.procurement_network.router import router as procurement_network_router
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
         {"name": "Search", "description": "Authenticated hybrid part discovery, exact identifier lookup, explainable ranking, and compatibility comparison."},
         {"name": "Suppliers", "description": "Verified supplier profiles, geospatial nearby search, stock discovery, and explainable supplier ranking."},
         {"name": "Procurement Network", "description": "RFQs, supplier quotations, quote comparisons, purchase orders, and procurement tracking."},
+        {"name": "Logistics", "description": "Shipments, dispatch, carrier tracking, partial fulfilment, delivery confirmation, and exceptions."},
         {"name": "Notifications", "description": "Organization-scoped in-app procurement alerts and read-state management."},
     ]
 
@@ -84,6 +86,7 @@ def create_app() -> FastAPI:
     application.include_router(search_router)
     application.include_router(suppliers_router)
     application.include_router(procurement_network_router)
+    application.include_router(logistics_router)
     application.include_router(notifications_router)
 
     return application
