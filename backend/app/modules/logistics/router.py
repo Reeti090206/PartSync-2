@@ -8,7 +8,7 @@ from app.db.enums import ShipmentStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.logistics import shipment_service
+from app.modules.logistics import lifecycle, shipment_service
 from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
     CarrierAdapterInfoResponse,
@@ -19,6 +19,7 @@ from app.modules.logistics.schemas import (
     ShipmentDispatchRequest,
     ShipmentListResponse,
     ShipmentResponse,
+    ShipmentStatusUpdateRequest,
 )
 from app.modules.organizations.dependencies import CallerContext
 
@@ -192,3 +193,22 @@ def add_tracking_event(
     caller: CallerContext = Depends(_require_caller),
 ) -> ShipmentResponse:
     return shipment_service.add_manual_tracking_event(db, shipment_id, payload, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/status",
+    response_model=ShipmentResponse,
+    summary="Transition Shipment lifecycle status with state-machine and role checks",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/status",
+    response_model=ShipmentResponse,
+    include_in_schema=False,
+)
+def transition_shipment_status(
+    shipment_id: UUID,
+    payload: ShipmentStatusUpdateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return lifecycle.transition_shipment_status(db, shipment_id, payload, caller)
