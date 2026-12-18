@@ -24,6 +24,7 @@ from app.modules.suppliers.geo import (
     mask_distance_for_privacy,
     pg_distance_km_expr,
 )
+from app.modules.suppliers.ranking import rank_and_optionally_deduplicate_offers
 from app.modules.suppliers.schemas import (
     StockDiscoveryOffer,
     StockDiscoveryRequest,
@@ -155,7 +156,7 @@ def discover_supplier_stock(
     city_filter = payload.city.strip().lower() if payload.city and payload.city.strip() else None
     now = datetime.now(timezone.utc)
 
-    offers: List[tuple[int, float, StockDiscoveryOffer]] = []
+    raw_offers: List[StockDiscoveryOffer] = []
     for part_item in search_resp.items:
         is_fuzzy = part_item.match_tier == SearchMatchTier.FUZZY
         if payload.exact_only and part_item.match_tier not in {
@@ -226,48 +227,15 @@ def discover_supplier_stock(
                 compatibility_note=note,
                 is_own_organization=listing.is_own_organization,
             )
-            offers.append((part_item.priority_rank, part_item.relevance_score, offer))
+            raw_offers.append(offer)
 
-    if payload.sort_by == "distance":
-        offers.sort(
-            key=lambda row: (
-                row[2].distance_km if row[2].distance_km is not None else float("inf"),
-                row[0],
-                -row[2].free_quantity,
-                str(row[2].inventory_id),
-            )
-        )
-    elif payload.sort_by == "quantity":
-        offers.sort(
-            key=lambda row: (
-                -row[2].free_quantity,
-                row[0],
-                row[2].distance_km if row[2].distance_km is not None else float("inf"),
-                str(row[2].inventory_id),
-            )
-        )
-    elif payload.sort_by == "price":
-        offers.sort(
-            key=lambda row: (
-                row[2].unit_price is None,
-                row[2].unit_price if row[2].unit_price is not None else 0,
-                row[0],
-                row[2].distance_km if row[2].distance_km is not None else float("inf"),
-                str(row[2].inventory_id),
-            )
-        )
-    else:
-        offers.sort(
-            key=lambda row: (
-                row[0],
-                -row[1],
-                row[2].distance_km if row[2].distance_km is not None else float("inf"),
-                -row[2].free_quantity,
-                str(row[2].inventory_id),
-            )
-        )
-
-    all_offers = [row[2] for row in offers]
+    all_offers = rank_and_optionally_deduplicate_offers(
+        raw_offers,
+        min_quantity=payload.min_quantity,
+        deduplicate_by_supplier=payload.deduplicate_by_supplier,
+        sort_by=payload.sort_by,
+        now=now,
+    )
     total_items = len(all_offers)
     total_pages = max(1, (total_items + payload.page_size - 1) // payload.page_size)
     start = (payload.page - 1) * payload.page_size

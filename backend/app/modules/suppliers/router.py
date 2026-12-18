@@ -168,7 +168,8 @@ def get_stock_discovery(
     exact_only: bool = Query(default=False),
     exclude_incompatible: bool = Query(default=True),
     include_own_organization: bool = Query(default=False),
-    sort_by: str = Query(default="relevance", pattern="^(relevance|distance|quantity|price)$"),
+    deduplicate_by_supplier: bool = Query(default=False),
+    sort_by: str = Query(default="recommended", pattern="^(recommended|relevance|distance|quantity|price)$"),
     page: int = Query(default=1, ge=1, le=1000),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -191,12 +192,37 @@ def get_stock_discovery(
             exact_only=exact_only,
             exclude_incompatible=exclude_incompatible,
             include_own_organization=include_own_organization,
+            deduplicate_by_supplier=deduplicate_by_supplier,
             sort_by=sort_by,
             page=page,
             page_size=page_size,
         ),
         caller,
     )
+
+
+@router.post(
+    "/api/v1/suppliers/recommendations",
+    response_model=StockDiscoveryResponse,
+    summary="Get explainable deduplicated supplier recommendations for a spare part query",
+)
+@router.post(
+    "/api/suppliers/recommendations",
+    response_model=StockDiscoveryResponse,
+    include_in_schema=False,
+)
+def recommend_suppliers(
+    payload: StockDiscoveryRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> StockDiscoveryResponse:
+    rec_payload = payload.model_copy(
+        update={
+            "deduplicate_by_supplier": True,
+            "sort_by": "recommended",
+        }
+    )
+    return stock.discover_supplier_stock(db, rec_payload, caller)
 
 
 @router.get(

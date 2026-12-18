@@ -111,6 +111,65 @@ class StockDiscoveryOffer(BaseModel):
     is_fuzzy_match: bool = False
     compatibility_note: str
     is_own_organization: bool = False
+    ranking_explanation: Optional["SupplierRankingBreakdown"] = None
+    other_matching_listings_count: int = 0
+
+
+class SupplierRankSignal(BaseModel):
+    """Single explainable signal contributing to supplier discovery ranking."""
+
+    signal: str
+    raw_value: float
+    weight: float
+    contribution: float
+    available: bool = True
+    detail: str
+
+
+class SupplierSeparatedDimensions(BaseModel):
+    """Separated ranking dimensions so relevance never masks compatibility, distance, or price."""
+
+    supplier_relevance_score: float
+    compatibility_classification: CompatibilityClassification
+    is_valid_alternative: bool
+    requires_engineering_validation: bool
+    free_quantity: int
+    distance_km: Optional[float] = None
+    unit_price: Optional[Decimal] = None
+    currency: Optional[str] = None
+    freshness_status: str
+    verified_supplier: bool
+    response_rate: Optional[float] = None
+
+
+class SupplierRankingBreakdown(BaseModel):
+    """Machine-readable supplier recommendation explanation (NOT a probability)."""
+
+    final_score: float
+    is_probability: bool = False
+    score_note: str = (
+        "Deterministic multi-factor recommendation index; NOT a probability of technical interchangeability."
+    )
+    dimensions: SupplierSeparatedDimensions
+    signals: List[SupplierRankSignal] = Field(default_factory=list)
+    reasons: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
+class SupplierRankingConfig(BaseModel):
+    """Configurable weights for explainable supplier discovery ranking."""
+
+    exact_match_weight: float = Field(default=0.28, ge=0.0)
+    compatibility_weight: float = Field(default=0.20, ge=0.0)
+    availability_weight: float = Field(default=0.18, ge=0.0)
+    distance_weight: float = Field(default=0.14, ge=0.0)
+    freshness_weight: float = Field(default=0.08, ge=0.0)
+    price_weight: float = Field(default=0.06, ge=0.0)
+    verification_weight: float = Field(default=0.04, ge=0.0)
+    response_history_weight: float = Field(default=0.02, ge=0.0)
+    distance_scale_km: float = Field(default=100.0, gt=0.0)
+    freshness_full_days: float = Field(default=7.0, gt=0.0)
+    freshness_stale_days: float = Field(default=90.0, gt=0.0)
 
 
 class StockDiscoveryRequest(BaseModel):
@@ -133,7 +192,8 @@ class StockDiscoveryRequest(BaseModel):
     exact_only: bool = False
     exclude_incompatible: bool = True
     include_own_organization: bool = False
-    sort_by: str = Field(default="relevance", pattern="^(relevance|distance|quantity|price)$")
+    deduplicate_by_supplier: bool = False
+    sort_by: str = Field(default="recommended", pattern="^(recommended|relevance|distance|quantity|price)$")
     page: int = Field(default=1, ge=1, le=1000)
     page_size: int = Field(default=20, ge=1, le=100)
 
@@ -150,3 +210,6 @@ class StockDiscoveryResponse(BaseModel):
     page_size: int
     total_pages: int
     applied_filters: dict = Field(default_factory=dict)
+
+
+StockDiscoveryOffer.model_rebuild()
