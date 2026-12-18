@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/states";
+import { api } from "@/lib/api";
 import {
   formatOrgType,
   formatUserRole,
@@ -31,7 +32,7 @@ import {
 } from "@/lib/auth";
 import { getNavigationItems, type NavItem } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
-import type { UserProfile } from "@/types/api";
+import type { NotificationResponse, UserProfile } from "@/types/api";
 
 function getInitials(name: string | undefined): string {
   if (!name) return "PS";
@@ -162,6 +163,53 @@ export function AppShell({ children, user = null, onLogout }: AppShellProps) {
   const orgTypeLabel = formatOrgType(org?.org_type);
   const roleLabel = formatUserRole(user?.role);
 
+  const [notifications, setNotifications] = React.useState<NotificationResponse[]>([]);
+  const [unreadCount, setUnreadCount] = React.useState(0);
+
+  const loadNotifications = React.useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await api.notifications.list({ page: 1, page_size: 8 });
+      setNotifications(res.items);
+      setUnreadCount(res.unread_count);
+    } catch {
+      // Non-blocking notification fetch; avoid noisy error banner in top shell
+    }
+  }, [user]);
+
+  React.useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications, pathname]);
+
+  async function handleMarkRead(notif: NotificationResponse) {
+    try {
+      if (!notif.is_read) {
+        await api.notifications.markRead(notif.id);
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n))
+        );
+        setUnreadCount((c) => Math.max(0, c - 1));
+      }
+      if (notif.reference_type === "RFQ" && notif.reference_id) {
+        router.push(`/rfqs/${notif.reference_id}`);
+      } else if (notif.reference_type === "PURCHASE_ORDER" && notif.reference_id) {
+        router.push(`/orders/${notif.reference_id}`);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      await api.notifications.markAllRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setUnreadCount(0);
+    } catch {
+      // ignore
+    }
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Desktop Sidebar */}
@@ -274,26 +322,69 @@ export function AppShell({ children, user = null, onLogout }: AppShellProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Notification Placeholder */}
+            {/* Live In-App Notifications */}
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label="Notifications"
                 className="relative flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               >
                 <Bell className="h-4 w-4" />
+                {unreadCount > 0 ? (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                ) : null}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="right" className="w-80 p-3">
                 <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200">
                   <span className="text-xs font-semibold text-slate-900">
-                    Notifications
+                    Notifications ({unreadCount} unread)
                   </span>
-                  <Badge variant="secondary">Placeholder</Badge>
+                  {unreadCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkAllRead()}
+                      className="text-[11px] font-medium text-blue-700 hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  ) : (
+                    <Badge variant="outline">Synced</Badge>
+                  )}
                 </div>
-                <EmptyState
-                  title="No notifications yet"
-                  description="Procurement requests, supplier offers, and verification alerts will appear here in upcoming phases."
-                  className="border-0 py-6 px-2"
-                />
+                {notifications.length === 0 ? (
+                  <EmptyState
+                    title="No notifications yet"
+                    description="RFQ invitations, supplier quotations, and purchase order updates will appear here."
+                    className="border-0 py-6 px-2"
+                  />
+                ) : (
+                  <div className="max-h-72 overflow-y-auto space-y-1.5">
+                    {notifications.map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => void handleMarkRead(n)}
+                        className={cn(
+                          "w-full text-left rounded-md border px-2.5 py-2 text-xs transition-colors",
+                          n.is_read
+                            ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            : "border-blue-200 bg-blue-50/70 text-slate-900 hover:bg-blue-50"
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold truncate">{n.title}</span>
+                          {!n.is_read ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" />
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">
+                          {n.message}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 

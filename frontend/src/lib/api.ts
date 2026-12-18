@@ -12,6 +12,8 @@ import type {
   ImportRowReviewRequest,
   ImportRowValidationStatus,
   ImportWorkflowStatus,
+  NotificationListResponse,
+  NotificationResponse,
   OrganizationCreateRequest,
   OrganizationDetail,
   OrganizationPublic,
@@ -19,6 +21,29 @@ import type {
   OrganizationVerifyRequest,
   OrgType,
   PaginatedResponse,
+  ProcurementEventResponse,
+  PurchaseOrderCreateRequest,
+  PurchaseOrderListResponse,
+  PurchaseOrderResponse,
+  PurchaseOrderStatus,
+  PurchaseOrderTransitionRequest,
+  QuotationListResponse,
+  QuotationResponse,
+  QuotationStatus,
+  QuotationSubmitRequest,
+  QuoteComparisonResponse,
+  RFQCreateRequest,
+  RFQListResponse,
+  RFQResponse,
+  RFQStatus,
+  SelectQuotationRequest,
+  SelectQuotationResponse,
+  StockDiscoveryRequest,
+  StockDiscoveryResponse,
+  SupplierDiscoveryResponse,
+  SupplierProfilePublic,
+  SupplierProfileSelfResponse,
+  SupplierProfileUpdateRequest,
   TokenResponse,
   UserLoginRequest,
   UserProfile,
@@ -437,5 +462,267 @@ export const api = {
       apiRequest<ImportJobSummary>(`/imports/${importId}/cancel`, {
         method: "POST",
       }),
+  },
+
+  suppliers: {
+    discover: (params?: {
+      q?: string;
+      org_type?: string;
+      category?: string;
+      manufacturer?: string;
+      city?: string;
+      radius_km?: number;
+      use_my_location?: boolean;
+      sort_by?: "name" | "distance";
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.q) search.set("q", params.q);
+      if (params?.org_type) search.set("org_type", params.org_type);
+      if (params?.category) search.set("category", params.category);
+      if (params?.manufacturer) search.set("manufacturer", params.manufacturer);
+      if (params?.city) search.set("city", params.city);
+      if (params?.radius_km !== undefined) search.set("radius_km", String(params.radius_km));
+      if (params?.use_my_location !== undefined) {
+        search.set("use_my_location", String(params.use_my_location));
+      }
+      if (params?.sort_by) search.set("sort_by", params.sort_by);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<SupplierDiscoveryResponse>(
+        `/suppliers${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    nearby: (params?: {
+      radius_km?: number;
+      use_my_location?: boolean;
+      lat?: number;
+      lon?: number;
+      city?: string;
+      manufacturer?: string;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.radius_km !== undefined) search.set("radius_km", String(params.radius_km));
+      if (params?.use_my_location !== undefined) {
+        search.set("use_my_location", String(params.use_my_location));
+      }
+      if (params?.lat !== undefined) search.set("lat", String(params.lat));
+      if (params?.lon !== undefined) search.set("lon", String(params.lon));
+      if (params?.city) search.set("city", params.city);
+      if (params?.manufacturer) search.set("manufacturer", params.manufacturer);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<SupplierDiscoveryResponse>(
+        `/suppliers/nearby${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    getProfile: (supplierId: string) =>
+      apiRequest<SupplierProfilePublic>(`/suppliers/${supplierId}`, { method: "GET" }),
+
+    getMyProfile: () =>
+      apiRequest<SupplierProfileSelfResponse>("/suppliers/me", { method: "GET" }),
+
+    updateMyProfile: (payload: SupplierProfileUpdateRequest) =>
+      apiRequest<SupplierProfileSelfResponse>("/suppliers/me", {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    stockDiscovery: (payload: StockDiscoveryRequest) =>
+      apiRequest<StockDiscoveryResponse>("/suppliers/stock-discovery", {
+        method: "POST",
+        body: payload,
+      }),
+
+    recommendations: (payload: StockDiscoveryRequest) =>
+      apiRequest<StockDiscoveryResponse>("/suppliers/recommendations", {
+        method: "POST",
+        body: payload,
+      }),
+  },
+
+  rfqs: {
+    create: (payload: RFQCreateRequest) =>
+      apiRequest<RFQResponse>("/rfqs", { method: "POST", body: payload }),
+
+    list: (params?: {
+      role_view?: "all" | "buyer" | "supplier";
+      status?: RFQStatus;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.role_view) search.set("role_view", params.role_view);
+      if (params?.status) search.set("status", params.status);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<RFQListResponse>(`/rfqs${qs ? `?${qs}` : ""}`, {
+        method: "GET",
+      });
+    },
+
+    get: (rfqId: string) => apiRequest<RFQResponse>(`/rfqs/${rfqId}`, { method: "GET" }),
+
+    send: (rfqId: string) =>
+      apiRequest<RFQResponse>(`/rfqs/${rfqId}/send`, { method: "POST" }),
+
+    cancel: (rfqId: string, reason?: string) =>
+      apiRequest<RFQResponse>(`/rfqs/${rfqId}/cancel`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      }),
+
+    close: (rfqId: string, reason?: string) =>
+      apiRequest<RFQResponse>(`/rfqs/${rfqId}/close`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      }),
+
+    decline: (rfqId: string, reason?: string) =>
+      apiRequest<RFQResponse>(`/rfqs/${rfqId}/decline`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      }),
+
+    submitQuotation: (rfqId: string, payload: QuotationSubmitRequest) =>
+      apiRequest<QuotationResponse>(`/rfqs/${rfqId}/quotations`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    listQuotations: (rfqId: string) =>
+      apiRequest<QuotationResponse[]>(`/rfqs/${rfqId}/quotations`, {
+        method: "GET",
+      }),
+
+    compare: (rfqId: string) =>
+      apiRequest<QuoteComparisonResponse>(`/rfqs/${rfqId}/compare`, {
+        method: "GET",
+      }),
+
+    selectQuotation: (rfqId: string, payload: SelectQuotationRequest) =>
+      apiRequest<SelectQuotationResponse>(`/rfqs/${rfqId}/select-quotation`, {
+        method: "POST",
+        body: payload,
+      }),
+  },
+
+  quotations: {
+    list: (params?: {
+      role_view?: "all" | "buyer" | "supplier";
+      status?: QuotationStatus;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.role_view) search.set("role_view", params.role_view);
+      if (params?.status) search.set("status", params.status);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<QuotationListResponse>(`/quotations${qs ? `?${qs}` : ""}`, {
+        method: "GET",
+      });
+    },
+
+    get: (quotationId: string) =>
+      apiRequest<QuotationResponse>(`/quotations/${quotationId}`, { method: "GET" }),
+
+    revise: (quotationId: string, payload: QuotationSubmitRequest) =>
+      apiRequest<QuotationResponse>(`/quotations/${quotationId}`, {
+        method: "PUT",
+        body: payload,
+      }),
+
+    withdraw: (quotationId: string) =>
+      apiRequest<QuotationResponse>(`/quotations/${quotationId}/withdraw`, {
+        method: "POST",
+      }),
+
+    reject: (quotationId: string, reason?: string) =>
+      apiRequest<QuotationResponse>(`/quotations/${quotationId}/reject`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      }),
+  },
+
+  purchaseOrders: {
+    create: (payload: PurchaseOrderCreateRequest) =>
+      apiRequest<PurchaseOrderResponse>("/purchase-orders", {
+        method: "POST",
+        body: payload,
+      }),
+
+    list: (params?: {
+      role_view?: "all" | "buyer" | "supplier";
+      status?: PurchaseOrderStatus;
+      page?: number;
+      page_size?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.role_view) search.set("role_view", params.role_view);
+      if (params?.status) search.set("status", params.status);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<PurchaseOrderListResponse>(
+        `/purchase-orders${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    get: (poId: string) =>
+      apiRequest<PurchaseOrderResponse>(`/purchase-orders/${poId}`, { method: "GET" }),
+
+    transition: (poId: string, payload: PurchaseOrderTransitionRequest) =>
+      apiRequest<PurchaseOrderResponse>(`/purchase-orders/${poId}/transition`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    timeline: (poId: string) =>
+      apiRequest<ProcurementEventResponse[]>(`/purchase-orders/${poId}/timeline`, {
+        method: "GET",
+      }),
+  },
+
+  notifications: {
+    list: (params?: { unread_only?: boolean; page?: number; page_size?: number }) => {
+      const search = new URLSearchParams();
+      if (params?.unread_only) search.set("unread_only", "true");
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.page_size) search.set("page_size", String(params.page_size));
+      const qs = search.toString();
+      return apiRequest<NotificationListResponse>(
+        `/notifications${qs ? `?${qs}` : ""}`,
+        { method: "GET" }
+      );
+    },
+
+    markRead: (notificationId: string) =>
+      apiRequest<NotificationResponse>(`/notifications/${notificationId}/read`, {
+        method: "PATCH",
+      }),
+
+    markAllRead: () =>
+      apiRequest<{ updated_count: number }>("/notifications/read-all", {
+        method: "POST",
+      }),
+
+    checkExpiringQuotes: (withinHours = 48) =>
+      apiRequest<{ alerts_created: number }>(
+        `/notifications/check-expiring-quotes?within_hours=${withinHours}`,
+        { method: "POST" }
+      ),
   },
 };

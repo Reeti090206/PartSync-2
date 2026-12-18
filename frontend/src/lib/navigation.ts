@@ -1,13 +1,13 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Boxes,
   Building2,
   ClipboardList,
+  Factory,
   FileSpreadsheet,
   LayoutDashboard,
+  PackageCheck,
   Search,
   ShieldCheck,
-  Truck,
 } from "lucide-react";
 import type { OrgType, UserProfile } from "@/types/api";
 
@@ -40,53 +40,49 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
       items.push(
         {
           href: "/search",
-          label: "Parts Search",
+          label: "Parts & Stock Search",
           icon: Search,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         },
         {
-          href: "/requests",
-          label: "Part Requests",
+          href: "/suppliers",
+          label: "Verified Suppliers",
+          icon: Factory,
+          section: "Operations",
+        },
+        {
+          href: "/rfqs",
+          label: "RFQs & Quotations",
           icon: ClipboardList,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         },
         {
-          href: "/inventory",
-          label: "My Inventory",
-          icon: Boxes,
+          href: "/orders",
+          label: "Purchase Orders",
+          icon: PackageCheck,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         },
         {
           href: "/inventory/import",
           label: "Import Stock",
           icon: FileSpreadsheet,
           section: "Operations",
-        },
-        {
-          href: "/reservations",
-          label: "Reservations",
-          icon: Truck,
-          section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
         }
       );
     } else {
       // Supplier / Dealer or Repair Shop
       items.push(
         {
-          href: "/inventory",
-          label: "My Inventory",
-          icon: Boxes,
+          href: "/rfqs",
+          label: "Incoming RFQs & Quotes",
+          icon: ClipboardList,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
+        },
+        {
+          href: "/orders",
+          label: "Fulfillment Orders",
+          icon: PackageCheck,
+          section: "Operations",
         },
         {
           href: "/inventory/import",
@@ -95,28 +91,16 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           section: "Operations",
         },
         {
-          href: "/requests",
-          label: "Incoming Requests",
-          icon: ClipboardList,
-          section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
-        },
-        {
-          href: "/reservations",
-          label: "Reservations",
-          icon: Truck,
-          section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
-        },
-        {
           href: "/search",
-          label: "Parts Search",
+          label: "Network Stock Search",
           icon: Search,
           section: "Operations",
-          disabled: true,
-          badgeText: "Phase 4+",
+        },
+        {
+          href: "/suppliers",
+          label: "Supplier Directory",
+          icon: Factory,
+          section: "Operations",
         }
       );
     }
