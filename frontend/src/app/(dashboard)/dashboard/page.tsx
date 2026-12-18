@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Building2,
   CheckCircle2,
+  FileSpreadsheet,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -144,7 +145,14 @@ export default function DashboardPage() {
                 Open Admin Console
               </Button>
             </Link>
-          ) : null}
+          ) : (
+            <Link href="/inventory/import">
+              <Button size="sm">
+                <FileSpreadsheet className="h-4 w-4" />
+                Import Stock
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
