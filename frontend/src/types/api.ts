@@ -812,3 +812,324 @@ export interface NotificationListResponse {
   page_size: number;
   total_pages: number;
 }
+
+// --- Phase 7: Logistics, Fulfilment & Delivery Tracking ---
+
+export type FulfilmentStatus =
+  | "UNFULFILLED"
+  | "PARTIALLY_ALLOCATED"
+  | "PARTIALLY_SHIPPED"
+  | "PARTIALLY_DELIVERED"
+  | "FULFILLED"
+  | "CANCELLED";
+
+export type ShipmentStatus =
+  | "CREATED"
+  | "READY_FOR_DISPATCH"
+  | "DISPATCHED"
+  | "PICKED_UP"
+  | "IN_TRANSIT"
+  | "OUT_FOR_DELIVERY"
+  | "DELIVERED"
+  | "DELAYED"
+  | "DELIVERY_FAILED"
+  | "RETURNED"
+  | "CANCELLED"
+  | "LOST";
+
+export type ShipmentMilestoneCode =
+  | "CREATED"
+  | "DISPATCHED"
+  | "PICKED_UP"
+  | "IN_TRANSIT"
+  | "OUT_FOR_DELIVERY"
+  | "DELIVERED"
+  | "EXCEPTION"
+  | "CANCELLED"
+  | "RETURNED";
+
+export type DeliveryExceptionType =
+  | "DELAYED"
+  | "DAMAGED"
+  | "SHORT_QUANTITY"
+  | "WRONG_PART"
+  | "FAILED_ATTEMPT"
+  | "LOST"
+  | "CANCELLED"
+  | "RETURNED";
+
+export type DeliveryExceptionStatus =
+  | "OPEN"
+  | "UNDER_REVIEW"
+  | "RESOLVED"
+  | "ESCALATED"
+  | "CLOSED";
+
+export type InventoryMovementType =
+  | "RESERVE_ALLOCATION"
+  | "DISPATCH_DEDUCTION"
+  | "CANCEL_RELEASE"
+  | "RETURN_RESTOCK";
+
+export interface PurchaseOrderItemResponse {
+  id: string;
+  purchase_order_id: string;
+  line_number: number;
+  part_id?: string | null;
+  source_inventory_id?: string | null;
+  part_number_snapshot?: string | null;
+  part_name_snapshot: string;
+  ordered_quantity: number;
+  allocated_quantity: number;
+  shipped_quantity: number;
+  delivered_quantity: number;
+  cancelled_quantity: number;
+  returned_quantity: number;
+  outstanding_quantity: number;
+  unit: string;
+  unit_price: string | number;
+  condition: PartCondition;
+}
+
+export interface ShipmentItemInput {
+  purchase_order_item_id?: string | null;
+  quantity: number;
+}
+
+export interface ShipmentCreateRequest {
+  purchase_order_id: string;
+  items: ShipmentItemInput[];
+  carrier_code?: string;
+  carrier_name?: string | null;
+  carrier_tracking_number?: string | null;
+  carrier_metadata?: Record<string, unknown>;
+  estimated_delivery_date?: string | null;
+  notes?: string | null;
+  dispatch_immediately?: boolean;
+  idempotency_key?: string | null;
+}
+
+export interface CarrierAdapterInfoResponse {
+  carrier_code: string;
+  display_name: string;
+  supports_live_api: boolean;
+  mode: string;
+}
+
+export interface ManualTrackingUpdateRequest {
+  description: string;
+  location_text?: string | null;
+  event_timestamp?: string | null;
+  carrier_tracking_number?: string | null;
+  idempotency_key?: string | null;
+}
+
+export interface ShipmentDispatchRequest {
+  carrier_code?: string | null;
+  carrier_name?: string | null;
+  carrier_tracking_number?: string | null;
+  estimated_delivery_date?: string | null;
+  location_text?: string | null;
+  notes?: string | null;
+}
+
+export interface ShipmentStatusUpdateRequest {
+  target_status: ShipmentStatus;
+  description?: string | null;
+  location_text?: string | null;
+  event_timestamp?: string | null;
+  carrier_tracking_number?: string | null;
+  idempotency_key?: string | null;
+  confirm_physical_return?: boolean;
+  target_inventory_id?: string | null;
+}
+
+export interface DeliveryConfirmRequest {
+  recipient_name: string;
+  delivery_notes?: string | null;
+  proof_reference?: string | null;
+  proof_storage_key?: string | null;
+  verified_condition?: boolean;
+  confirmed_at?: string | null;
+}
+
+export interface DeliveryExceptionCreateRequest {
+  exception_type: DeliveryExceptionType;
+  severity?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  description: string;
+  update_shipment_status?: boolean;
+}
+
+export interface DeliveryExceptionResolveRequest {
+  status: DeliveryExceptionStatus;
+  resolution_notes: string;
+}
+
+export interface ShipmentItemResponse {
+  id: string;
+  shipment_id: string;
+  purchase_order_item_id: string;
+  part_id?: string | null;
+  source_inventory_id?: string | null;
+  part_number_snapshot?: string | null;
+  part_name_snapshot?: string | null;
+  shipped_quantity: number;
+  delivered_quantity: number;
+  unit: string;
+}
+
+export interface ShipmentTrackingEventResponse {
+  id: string;
+  shipment_id: string;
+  actor_user_id?: string | null;
+  event_type: string;
+  status: ShipmentStatus;
+  milestone_code?: ShipmentMilestoneCode | null;
+  description: string;
+  location_text?: string | null;
+  source: string;
+  event_timestamp: string;
+  created_at: string;
+}
+
+export interface ShipmentMilestoneResponse {
+  id: string;
+  shipment_id: string;
+  milestone_code: ShipmentMilestoneCode;
+  title: string;
+  notes?: string | null;
+  location_text?: string | null;
+  occurred_at: string;
+  created_at: string;
+}
+
+export interface DeliveryConfirmationResponse {
+  id: string;
+  shipment_id: string;
+  confirmed_by_user_id: string;
+  confirmed_by_org_id: string;
+  recipient_name: string;
+  confirmed_at: string;
+  delivery_notes?: string | null;
+  proof_reference?: string | null;
+  has_proof_document: boolean;
+  confirmation_source: string;
+  verified_condition: boolean;
+  created_at: string;
+}
+
+export interface DeliveryExceptionResponse {
+  id: string;
+  shipment_id: string;
+  exception_type: DeliveryExceptionType;
+  severity: string;
+  description: string;
+  reported_by_org_id: string;
+  reported_by_user_id: string;
+  status: DeliveryExceptionStatus;
+  resolution_notes?: string | null;
+  resolved_by_user_id?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryMovementResponse {
+  id: string;
+  inventory_id: string;
+  purchase_order_item_id: string;
+  shipment_item_id: string;
+  movement_type: InventoryMovementType;
+  quantity: number;
+  before_available: number;
+  after_available: number;
+  before_reserved: number;
+  after_reserved: number;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface ShipmentResponse {
+  id: string;
+  shipment_number: string;
+  purchase_order_id: string;
+  order_number: string;
+  supplier_organization_id: string;
+  supplier_organization_name: string;
+  buyer_organization_id: string;
+  buyer_organization_name: string;
+  created_by_user_id: string;
+  status: ShipmentStatus;
+  carrier_code: string;
+  carrier_name?: string | null;
+  tracking_number: string;
+  carrier_tracking_number?: string | null;
+  carrier_metadata: Record<string, unknown>;
+  origin_city?: string | null;
+  origin_state?: string | null;
+  origin_country?: string | null;
+  destination_city?: string | null;
+  destination_state?: string | null;
+  destination_country?: string | null;
+  destination_address?: string | null;
+  notes?: string | null;
+  dispatched_at?: string | null;
+  estimated_delivery_date?: string | null;
+  actual_delivery_date?: string | null;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  items: ShipmentItemResponse[];
+  tracking_events: ShipmentTrackingEventResponse[];
+  milestones: ShipmentMilestoneResponse[];
+  delivery_confirmation?: DeliveryConfirmationResponse | null;
+  exceptions: DeliveryExceptionResponse[];
+}
+
+export interface ShipmentListResponse {
+  items: ShipmentResponse[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface PurchaseOrderFulfilmentResponse {
+  purchase_order_id: string;
+  order_number: string;
+  po_status: PurchaseOrderStatus;
+  fulfilment_status: FulfilmentStatus;
+  supplier_organization_id: string;
+  supplier_organization_name: string;
+  buyer_organization_id: string;
+  buyer_organization_name: string;
+  total_ordered_quantity: number;
+  total_allocated_quantity: number;
+  total_shipped_quantity: number;
+  total_delivered_quantity: number;
+  total_cancelled_quantity: number;
+  total_returned_quantity: number;
+  total_outstanding_quantity: number;
+  backordered_quantity: number;
+  is_backordered: boolean;
+  fulfilment_percentage: number;
+  is_partially_fulfilled: boolean;
+  is_fully_fulfilled: boolean;
+  items: PurchaseOrderItemResponse[];
+  shipments: ShipmentResponse[];
+}
+
+export interface BackorderCancelRequest {
+  purchase_order_item_id?: string | null;
+  cancel_quantity: number;
+  reason?: string | null;
+}
+
+export interface EligiblePurchaseOrderListResponse {
+  items: PurchaseOrderFulfilmentResponse[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
