@@ -54,11 +54,9 @@ export function ExceptionStatusBadge({ status }: { status: DeliveryExceptionStat
   const variant: "default" | "info" | "success" | "warning" | "destructive" | "outline" | "secondary" =
     status === "RESOLVED" || status === "CLOSED"
       ? "success"
-      : status === "UNDER_REVIEW"
+      : status === "INVESTIGATING"
         ? "info"
-        : status === "ESCALATED"
-          ? "destructive"
-          : "warning";
+        : "warning";
   return <Badge variant={variant}>{status.replace(/_/g, " ")}</Badge>;
 }
 

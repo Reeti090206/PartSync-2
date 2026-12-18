@@ -743,7 +743,7 @@ export default function ShipmentDetailPage() {
             ) : (
               <div className="space-y-2.5">
                 {shipment.exceptions.map((ex) => {
-                  const isOpen = ex.status === "OPEN" || ex.status === "UNDER_REVIEW";
+                  const isOpen = ex.status === "OPEN" || ex.status === "INVESTIGATING";
                   return (
                     <div
                       key={ex.id}
@@ -819,13 +819,13 @@ export default function ShipmentDetailPage() {
                   onChange={(e) => setExcType(e.target.value as DeliveryExceptionType)}
                   options={[
                     { value: "DELAYED", label: "Delayed" },
-                    { value: "DAMAGED", label: "Damaged" },
-                    { value: "SHORT_QUANTITY", label: "Short Quantity" },
-                    { value: "WRONG_PART", label: "Wrong Part" },
                     { value: "FAILED_ATTEMPT", label: "Failed Delivery Attempt" },
+                    { value: "DAMAGED", label: "Damaged" },
+                    { value: "INCORRECT_ADDRESS", label: "Incorrect Address" },
                     { value: "LOST", label: "Lost" },
                     ...(canSupplierManage ? [{ value: "CANCELLED", label: "Cancelled" }] : []),
                     { value: "RETURNED", label: "Returned" },
+                    { value: "OTHER", label: "Other" },
                   ]}
                 />
                 <Select

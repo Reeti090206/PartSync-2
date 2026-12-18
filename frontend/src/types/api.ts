@@ -817,9 +817,7 @@ export interface NotificationListResponse {
 
 export type FulfilmentStatus =
   | "UNFULFILLED"
-  | "PARTIALLY_ALLOCATED"
-  | "PARTIALLY_SHIPPED"
-  | "PARTIALLY_DELIVERED"
+  | "PARTIALLY_FULFILLED"
   | "FULFILLED"
   | "CANCELLED";
 
@@ -839,37 +837,37 @@ export type ShipmentStatus =
 
 export type ShipmentMilestoneCode =
   | "CREATED"
+  | "READY_FOR_DISPATCH"
   | "DISPATCHED"
   | "PICKED_UP"
   | "IN_TRANSIT"
   | "OUT_FOR_DELIVERY"
+  | "DELIVERY_ATTEMPTED"
   | "DELIVERED"
   | "EXCEPTION"
-  | "CANCELLED"
   | "RETURNED";
 
 export type DeliveryExceptionType =
   | "DELAYED"
-  | "DAMAGED"
-  | "SHORT_QUANTITY"
-  | "WRONG_PART"
   | "FAILED_ATTEMPT"
+  | "DAMAGED"
   | "LOST"
+  | "INCORRECT_ADDRESS"
   | "CANCELLED"
-  | "RETURNED";
+  | "RETURNED"
+  | "OTHER";
 
 export type DeliveryExceptionStatus =
   | "OPEN"
-  | "UNDER_REVIEW"
+  | "INVESTIGATING"
   | "RESOLVED"
-  | "ESCALATED"
   | "CLOSED";
 
 export type InventoryMovementType =
-  | "RESERVE_ALLOCATION"
-  | "DISPATCH_DEDUCTION"
-  | "CANCEL_RELEASE"
-  | "RETURN_RESTOCK";
+  | "RESERVE_FOR_SHIPMENT"
+  | "STOCK_DISPATCHED"
+  | "RELEASE_RESERVATION"
+  | "RETURN_RESTOCK_VERIFIED";
 
 export interface PurchaseOrderItemResponse {
   id: string;
