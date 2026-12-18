@@ -11,11 +11,12 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    JSON,
     String,
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -64,6 +65,30 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
     contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+    # Supplier discovery & privacy configuration (Phase 6)
+    is_discoverable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    public_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    supplier_categories: Mapped[List[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    supported_manufacturers: Mapped[List[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    hide_exact_coordinates: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    show_public_contact: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    public_contact_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    public_contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
     users: Mapped[List["User"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     inventory_items: Mapped[List["Inventory"]] = relationship(
