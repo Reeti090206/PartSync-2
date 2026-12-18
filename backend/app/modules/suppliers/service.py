@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Sequence
 from uuid import UUID
 
 from fastapi import status
-from sqlalchemy import func, or_, select
+from sqlalchemy import Float, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
@@ -16,6 +16,15 @@ from app.modules.inventory.models import Inventory
 from app.modules.normalization.models import Part
 from app.modules.organizations.dependencies import CallerContext
 from app.modules.organizations.models import Organization
+from app.modules.suppliers.geo import (
+    bounding_box,
+    has_usable_coordinates,
+    haversine_km,
+    is_postgresql_session,
+    mask_distance_for_privacy,
+    pg_distance_km_expr,
+    pg_within_radius_expr,
+)
 from app.modules.suppliers.schemas import (
     SupplierDiscoveryResponse,
     SupplierProfilePublic,
@@ -126,13 +135,42 @@ def build_public_supplier_profile(
         latitude=None if coords_hidden else org.latitude,
         longitude=None if coords_hidden else org.longitude,
         coordinates_hidden=coords_hidden,
-        distance_km=round(distance_km, 2) if distance_km is not None else None,
+        distance_km=mask_distance_for_privacy(distance_km, coords_hidden),
         public_contact_email=org.public_contact_email if show_contact else None,
         public_contact_phone=org.public_contact_phone if show_contact else None,
         statistics=stats or SupplierStatistics(),
         response_metrics=None,
         is_synthetic=bool(org.is_synthetic),
     )
+
+
+def _resolve_reference_coordinates(
+    db: Session,
+    *,
+    lat: Optional[float],
+    lon: Optional[float],
+    use_my_location: bool,
+    caller: Optional[CallerContext],
+) -> tuple[Optional[float], Optional[float]]:
+    if (lat is None) ^ (lon is None):
+        raise AppException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "INCOMPLETE_COORDINATES",
+            "Both latitude (lat) and longitude (lon) must be provided together.",
+        )
+    if lat is not None and lon is not None:
+        if not has_usable_coordinates(lat, lon):
+            raise AppException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "INVALID_COORDINATES",
+                "Latitude must be between -90 and 90 and longitude between -180 and 180.",
+            )
+        return lat, lon
+    if use_my_location and caller is not None:
+        my_org = db.get(Organization, caller.organization_id)
+        if my_org is not None and has_usable_coordinates(my_org.latitude, my_org.longitude):
+            return my_org.latitude, my_org.longitude
+    return None, None
 
 
 def discover_suppliers(
@@ -145,15 +183,38 @@ def discover_suppliers(
     city: Optional[str] = None,
     state: Optional[str] = None,
     country: Optional[str] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    radius_km: Optional[float] = None,
+    sort_by: str = "name",
+    use_my_location: bool = False,
+    caller: Optional[CallerContext] = None,
     page: int = 1,
     page_size: int = 20,
 ) -> SupplierDiscoveryResponse:
-    """List verified, discoverable suppliers with sanitized public metadata and batch stats."""
+    """List verified, discoverable suppliers with PostGIS/geospatial filtering and privacy guards."""
     if org_type is not None and org_type not in SUPPLIER_ELIGIBLE_ORG_TYPES:
         raise AppException(
             status.HTTP_400_BAD_REQUEST,
             "INVALID_SUPPLIER_ORG_TYPE",
             "Public discovery only supports SUPPLIER, REPAIR_SHOP, or FACTORY organizations.",
+        )
+
+    if sort_by not in {"name", "distance"}:
+        raise AppException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "INVALID_SORT_OPTION",
+            "sort_by must be either 'name' or 'distance'.",
+        )
+
+    ref_lat, ref_lon = _resolve_reference_coordinates(
+        db, lat=lat, lon=lon, use_my_location=use_my_location, caller=caller
+    )
+    if radius_km is not None and (ref_lat is None or ref_lon is None):
+        raise AppException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "REFERENCE_LOCATION_REQUIRED",
+            "Provide lat/lon or enable use_my_location with an authenticated organization to filter by radius_km.",
         )
 
     filters = [
@@ -179,10 +240,57 @@ def discover_suppliers(
             )
         )
 
-    # Fetch candidate verified orgs ordered deterministically; apply JSON category/manufacturer
-    # filtering safely across PostgreSQL/SQLite without dialect failures.
-    stmt = select(Organization).where(*filters).order_by(Organization.name.asc(), Organization.id.asc())
-    candidates = list(db.execute(stmt).scalars().all())
+    use_pg_geo = is_postgresql_session(db) and ref_lat is not None and ref_lon is not None
+    distance_by_org: Dict[UUID, float] = {}
+
+    if use_pg_geo:
+        assert ref_lat is not None and ref_lon is not None
+        dist_expr = cast(pg_distance_km_expr(ref_lat, ref_lon), Float).label("distance_km")
+        if radius_km is not None:
+            filters.append(pg_within_radius_expr(ref_lat, ref_lon, radius_km))
+        order_cols = (
+            (dist_expr.asc(), Organization.name.asc(), Organization.id.asc())
+            if sort_by == "distance"
+            else (Organization.name.asc(), Organization.id.asc())
+        )
+        stmt = select(Organization, dist_expr).where(*filters).order_by(*order_cols)
+        rows = db.execute(stmt).all()
+        candidates = [org for org, _ in rows]
+        for org, dist_val in rows:
+            if dist_val is not None:
+                distance_by_org[org.id] = float(dist_val)
+    else:
+        if ref_lat is not None and ref_lon is not None and radius_km is not None:
+            min_lat, max_lat, min_lon, max_lon = bounding_box(ref_lat, ref_lon, radius_km)
+            filters.extend(
+                [
+                    Organization.latitude >= min_lat,
+                    Organization.latitude <= max_lat,
+                    Organization.longitude >= min_lon,
+                    Organization.longitude <= max_lon,
+                ]
+            )
+        stmt = select(Organization).where(*filters).order_by(Organization.name.asc(), Organization.id.asc())
+        raw_candidates = list(db.execute(stmt).scalars().all())
+        candidates = []
+        for org in raw_candidates:
+            if ref_lat is not None and ref_lon is not None and has_usable_coordinates(org.latitude, org.longitude):
+                dist = haversine_km(ref_lat, ref_lon, org.latitude, org.longitude)
+                if radius_km is not None and dist > radius_km:
+                    continue
+                distance_by_org[org.id] = dist
+            elif radius_km is not None:
+                continue
+            candidates.append(org)
+
+        if sort_by == "distance" and ref_lat is not None and ref_lon is not None:
+            candidates.sort(
+                key=lambda o: (
+                    distance_by_org.get(o.id, float("inf")),
+                    o.name.lower(),
+                    str(o.id),
+                )
+            )
 
     org_ids = [org.id for org in candidates]
     stats_map, brands_map = _batch_supplier_stats_and_brands(db, org_ids)
@@ -196,6 +304,7 @@ def discover_suppliers(
             org,
             stats=stats_map.get(org.id),
             inventory_manufacturers=brands_map.get(org.id, []),
+            distance_km=distance_by_org.get(org.id),
         )
         if cat_filter and not any(cat_filter in c.lower() for c in profile.supplier_categories):
             continue
@@ -222,6 +331,10 @@ def discover_suppliers(
             "city": city.strip() if city and city.strip() else None,
             "state": state.strip() if state and state.strip() else None,
             "country": country.strip() if country and country.strip() else None,
+            "lat": ref_lat,
+            "lon": ref_lon,
+            "radius_km": radius_km,
+            "sort_by": sort_by,
         },
     )
 
