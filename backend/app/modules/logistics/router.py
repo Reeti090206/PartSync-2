@@ -8,13 +8,16 @@ from app.db.enums import ShipmentStatus
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.logistics import lifecycle, pod_service, shipment_service
+from app.modules.logistics import exception_service, lifecycle, pod_service, shipment_service
 from app.modules.logistics.carriers import list_registered_carriers
 from app.modules.logistics.schemas import (
     BackorderCancelRequest,
     CarrierAdapterInfoResponse,
     DeliveryConfirmRequest,
     DeliveryConfirmationResponse,
+    DeliveryExceptionCreateRequest,
+    DeliveryExceptionResolveRequest,
+    DeliveryExceptionResponse,
     EligiblePurchaseOrderListResponse,
     ManualTrackingUpdateRequest,
     PurchaseOrderFulfilmentResponse,
@@ -290,3 +293,62 @@ def get_delivery_confirmation(
     caller: CallerContext = Depends(_require_caller),
 ) -> DeliveryConfirmationResponse:
     return pod_service.get_delivery_confirmation(db, shipment_id, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/exceptions",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Report a delivery delay, damage, loss, failed attempt, or return exception",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/exceptions",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+def report_exception(
+    shipment_id: UUID,
+    payload: DeliveryExceptionCreateRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> ShipmentResponse:
+    return exception_service.report_delivery_exception(db, shipment_id, payload, caller)
+
+
+@router.get(
+    "/api/v1/shipments/{shipment_id}/exceptions",
+    response_model=list[DeliveryExceptionResponse],
+    summary="List delivery exceptions reported for a shipment",
+)
+@router.get(
+    "/api/shipments/{shipment_id}/exceptions",
+    response_model=list[DeliveryExceptionResponse],
+    include_in_schema=False,
+)
+def list_exceptions(
+    shipment_id: UUID,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> list[DeliveryExceptionResponse]:
+    return exception_service.list_shipment_exceptions(db, shipment_id, caller)
+
+
+@router.post(
+    "/api/v1/shipments/{shipment_id}/exceptions/{exception_id}/resolve",
+    response_model=DeliveryExceptionResponse,
+    summary="Update resolution status and audit notes on a delivery exception",
+)
+@router.post(
+    "/api/shipments/{shipment_id}/exceptions/{exception_id}/resolve",
+    response_model=DeliveryExceptionResponse,
+    include_in_schema=False,
+)
+def resolve_exception(
+    shipment_id: UUID,
+    exception_id: UUID,
+    payload: DeliveryExceptionResolveRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> DeliveryExceptionResponse:
+    return exception_service.resolve_delivery_exception(db, shipment_id, exception_id, payload, caller)
