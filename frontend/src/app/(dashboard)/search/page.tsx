@@ -339,6 +339,9 @@ export default function PartsSearchWorkspacePage() {
                         {offer.is_fuzzy_match ? (
                           <Badge variant="warning">Fuzzy Match</Badge>
                         ) : null}
+                        {offer.supplier.is_synthetic || offer.part.is_synthetic ? (
+                          <Badge variant="outline">Synthetic Demo</Badge>
+                        ) : null}
                       </div>
                       <CardDescription>
                         <Link

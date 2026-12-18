@@ -52,9 +52,12 @@ export default function SuppliersDirectoryPage() {
     }
   }, [city, manufacturer, q, radiusKm]);
 
+  const loadSuppliersRef = React.useRef(loadSuppliers);
+  loadSuppliersRef.current = loadSuppliers;
+
   React.useEffect(() => {
-    void loadSuppliers();
-  }, [loadSuppliers]);
+    void loadSuppliersRef.current();
+  }, [radiusKm]);
 
   return (
     <div className="space-y-6">
@@ -153,10 +156,17 @@ export default function SuppliersDirectoryPage() {
                       {formatOrgType(sup.org_type)}
                     </CardDescription>
                   </div>
-                  <Badge variant={getVerificationBadgeVariant(sup.verification_status)}>
-                    <ShieldCheck className="h-3 w-3 mr-1" />
-                    {sup.verification_status}
-                  </Badge>
+                  <div className="flex flex-col items-end gap-1">
+                    <Badge variant={getVerificationBadgeVariant(sup.verification_status)}>
+                      <ShieldCheck className="h-3 w-3 mr-1" />
+                      {sup.verification_status}
+                    </Badge>
+                    {sup.is_synthetic ? (
+                      <Badge variant="outline" className="text-[10px]">
+                        Synthetic Demo
+                      </Badge>
+                    ) : null}
+                  </div>
                 </div>
               </CardHeader>
 

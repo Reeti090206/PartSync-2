@@ -48,33 +48,33 @@ function getRoleSummary(orgType: OrgType | undefined, isNetworkAdmin: boolean) {
       return {
         heading: "Factory Workspace",
         summary:
-          "Prepare your plant profile for cross-organization spare-part discovery, compatibility checks, and urgent procurement.",
+          "Search nearby verified spare-parts inventory, compare technical compatibility, and manage RFQs, orders, and shipments.",
         capabilities: [
           "Manage facility profile and geospatial coordinates",
-          "Upcoming: Search nearby verified spare-parts inventory",
-          "Upcoming: Submit procurement requests & reserve supplier stock",
+          "Search nearby verified spare-parts inventory with compatibility checks",
+          "Create urgent RFQs, compare supplier quotes, and track deliveries",
         ],
       };
     case "SUPPLIER":
       return {
         heading: "Supplier / Dealer Workspace",
         summary:
-          "Maintain verified dealer details so nearby factories can discover and reserve your available stock.",
+          "Maintain verified dealer details, upload Excel/CSV stock catalogs, and fulfill factory procurement requests.",
         capabilities: [
           "Manage warehouse address, contact details, and coordinates",
-          "Upcoming: Import Excel/CSV spare-parts catalogs",
-          "Upcoming: Respond to factory procurement requests with offers",
+          "Import and normalize Excel/CSV spare-parts catalogs",
+          "Respond to factory RFQs, fulfill purchase orders, and dispatch shipments",
         ],
       };
     case "REPAIR_SHOP":
       return {
         heading: "Repair Shop Workspace",
         summary:
-          "Expose tested and refurbished industrial components to nearby factories once verified.",
+          "Expose tested and refurbished industrial components to nearby factories and respond to procurement requests.",
         capabilities: [
           "Maintain workshop profile and coordinates",
-          "Upcoming: List refurbished and used-tested spare parts",
-          "Upcoming: Submit offers on compatible factory part requests",
+          "Import refurbished and used-tested spare parts via Excel/CSV",
+          "Submit quotations on compatible factory part requests and manage shipments",
         ],
       };
     default:
