@@ -4,13 +4,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.db.enums import OrgType
+from app.db.enums import OrgType, PartCondition
 from app.db.session import get_db
 from app.modules.auth.dependencies import get_current_user, get_optional_current_user
 from app.modules.auth.models import User
 from app.modules.organizations.dependencies import CallerContext
-from app.modules.suppliers import service
+from app.modules.suppliers import service, stock
 from app.modules.suppliers.schemas import (
+    StockDiscoveryRequest,
+    StockDiscoveryResponse,
     SupplierDiscoveryResponse,
     SupplierProfilePublic,
     SupplierProfileSelfResponse,
@@ -24,6 +26,14 @@ def _optional_caller(user: Optional[User]) -> Optional[CallerContext]:
     if user is None:
         return None
     return CallerContext(role=user.role, organization_id=user.organization_id, user_id=user.id)
+
+
+def _require_caller(current_user: User = Depends(get_current_user)) -> CallerContext:
+    return CallerContext(
+        role=current_user.role,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+    )
 
 
 @router.get(
@@ -112,6 +122,80 @@ def nearby_suppliers(
         caller=_optional_caller(current_user),
         page=page,
         page_size=page_size,
+    )
+
+
+@router.post(
+    "/api/v1/suppliers/stock-discovery",
+    response_model=StockDiscoveryResponse,
+    summary="Discover verified supplier stock matching searched parts",
+)
+@router.post(
+    "/api/suppliers/stock-discovery",
+    response_model=StockDiscoveryResponse,
+    include_in_schema=False,
+)
+def post_stock_discovery(
+    payload: StockDiscoveryRequest,
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> StockDiscoveryResponse:
+    return stock.discover_supplier_stock(db, payload, caller)
+
+
+@router.get(
+    "/api/v1/suppliers/stock-discovery",
+    response_model=StockDiscoveryResponse,
+    summary="Discover verified supplier stock matching query parameters",
+)
+@router.get(
+    "/api/suppliers/stock-discovery",
+    response_model=StockDiscoveryResponse,
+    include_in_schema=False,
+)
+def get_stock_discovery(
+    query: Optional[str] = Query(default=None, max_length=300),
+    manufacturer: Optional[str] = Query(default=None, max_length=120),
+    category: Optional[str] = Query(default=None, max_length=100),
+    target_part_id: Optional[UUID] = Query(default=None),
+    min_quantity: int = Query(default=1, ge=1, le=1000000),
+    condition: Optional[PartCondition] = Query(default=None),
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    radius_km: Optional[float] = Query(default=None, gt=0.0, le=20000.0),
+    use_my_location: bool = Query(default=True),
+    city: Optional[str] = Query(default=None, max_length=100),
+    exact_only: bool = Query(default=False),
+    exclude_incompatible: bool = Query(default=True),
+    include_own_organization: bool = Query(default=False),
+    sort_by: str = Query(default="relevance", pattern="^(relevance|distance|quantity|price)$"),
+    page: int = Query(default=1, ge=1, le=1000),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    caller: CallerContext = Depends(_require_caller),
+) -> StockDiscoveryResponse:
+    return stock.discover_supplier_stock(
+        db,
+        StockDiscoveryRequest(
+            query=query,
+            manufacturer=manufacturer,
+            category=category,
+            target_part_id=target_part_id,
+            min_quantity=min_quantity,
+            condition=condition,
+            lat=lat,
+            lon=lon,
+            radius_km=radius_km,
+            use_my_location=use_my_location,
+            city=city,
+            exact_only=exact_only,
+            exclude_incompatible=exclude_incompatible,
+            include_own_organization=include_own_organization,
+            sort_by=sort_by,
+            page=page,
+            page_size=page_size,
+        ),
+        caller,
     )
 
 

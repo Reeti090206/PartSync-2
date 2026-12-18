@@ -1,10 +1,13 @@
 from datetime import datetime
-from typing import List, Optional
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.db.enums import OrgType, VerificationStatus
+from app.db.enums import OrgType, PartCondition, VerificationStatus
+from app.modules.compatibility.schemas import CompatibilityClassification
+from app.modules.search.schemas import CanonicalPartSummary, SearchMatchTier
 
 
 class SupplierStatistics(BaseModel):
@@ -79,6 +82,69 @@ class SupplierDiscoveryResponse(BaseModel):
     """Paginated response for supplier directory and nearby discovery."""
 
     items: List[SupplierProfilePublic]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    applied_filters: dict = Field(default_factory=dict)
+
+
+class StockDiscoveryOffer(BaseModel):
+    """Public supplier inventory availability offer. Exposes free_quantity only (never reserved_quantity)."""
+
+    supplier: SupplierProfilePublic
+    part: CanonicalPartSummary
+    inventory_id: UUID
+    free_quantity: int = Field(ge=0)
+    unit: str = "units"
+    condition: PartCondition
+    unit_price: Optional[Decimal] = None
+    currency: Optional[str] = None
+    last_verified_at: datetime
+    freshness_status: str
+    location_label: str
+    distance_km: Optional[float] = None
+    match_tier: SearchMatchTier
+    compatibility_classification: CompatibilityClassification
+    is_valid_alternative: bool
+    requires_engineering_validation: bool
+    is_fuzzy_match: bool = False
+    compatibility_note: str
+    is_own_organization: bool = False
+
+
+class StockDiscoveryRequest(BaseModel):
+    """Request payload for integrated part search + supplier stock discovery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Optional[str] = Field(default=None, max_length=300)
+    manufacturer: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[str] = Field(default=None, max_length=100)
+    target_part_id: Optional[UUID] = None
+    target_specs: Optional[Dict[str, Any]] = None
+    min_quantity: int = Field(default=1, ge=1, le=1000000)
+    condition: Optional[PartCondition] = None
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lon: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    radius_km: Optional[float] = Field(default=None, gt=0.0, le=20000.0)
+    use_my_location: bool = True
+    city: Optional[str] = Field(default=None, max_length=100)
+    exact_only: bool = False
+    exclude_incompatible: bool = True
+    include_own_organization: bool = False
+    sort_by: str = Field(default="relevance", pattern="^(relevance|distance|quantity|price)$")
+    page: int = Field(default=1, ge=1, le=1000)
+    page_size: int = Field(default=20, ge=1, le=100)
+
+
+class StockDiscoveryResponse(BaseModel):
+    """Paginated response of verified supplier stock offers matching searched parts."""
+
+    query_original: Optional[str] = None
+    query_normalized: Optional[str] = None
+    exact_match_found: bool = False
+    items: List[StockDiscoveryOffer]
     total: int
     page: int
     page_size: int
