@@ -55,7 +55,7 @@ from app.modules.procurement_network.models import (
     RFQTarget,
 )
 
-DEMO_EMAIL_DOMAIN = ".demo.partsync.local"
+DEMO_EMAIL_DOMAIN = ".demo.partsync.example.com"
 DEMO_PASSWORD = os.getenv("PARTSYNC_DEMO_PASSWORD", "DemoPass!2026")
 
 
@@ -196,7 +196,7 @@ def seed_demo_data() -> None:
             address="Sector 8, MIHAN SEZ, Nagpur",
             lat=21.0500,
             lon=79.0400,
-            email=f"alpha{DEMO_EMAIL_DOMAIN}",
+            email=f"alpha@{DEMO_EMAIL_DOMAIN.lstrip('.')}",
             desc="[Synthetic Demo] Automotive & precision machining plant in MIHAN SEZ, Nagpur.",
             manufacturers=["SKF", "Siemens"],
             categories=["Bearings", "Motors"],
@@ -207,7 +207,7 @@ def seed_demo_data() -> None:
             address="Plot C-14, Hingna MIDC, Nagpur",
             lat=21.1000,
             lon=78.9800,
-            email=f"beta{DEMO_EMAIL_DOMAIN}",
+            email=f"beta@{DEMO_EMAIL_DOMAIN.lstrip('.')}",
             desc="[Synthetic Demo] Packaging & conveyor plant in Hingna MIDC with surplus bearing stock.",
             manufacturers=["SKF", "FAG"],
             categories=["Bearings", "Seals"],
@@ -218,7 +218,7 @@ def seed_demo_data() -> None:
             address="Plot E-42, Butibori MIDC, Nagpur",
             lat=20.9300,
             lon=79.0100,
-            email=f"butibori{DEMO_EMAIL_DOMAIN}",
+            email=f"butibori@{DEMO_EMAIL_DOMAIN.lstrip('.')}",
             desc="[Synthetic Demo] Authorized industrial MRO distributor in Butibori MIDC, Nagpur.",
             manufacturers=["SKF", "FAG", "NSK"],
             categories=["Bearings", "Power Transmission"],
@@ -229,7 +229,7 @@ def seed_demo_data() -> None:
             address="Civil Lines, Nagpur",
             lat=21.1500,
             lon=79.0700,
-            email=f"governance{DEMO_EMAIL_DOMAIN}",
+            email=f"governance@{DEMO_EMAIL_DOMAIN.lstrip('.')}",
             desc="[Synthetic Demo] Network administrator organization.",
             manufacturers=[],
             categories=[],
@@ -260,7 +260,7 @@ def seed_demo_data() -> None:
         )
         u_admin = User(
             organization_id=admin_org.id,
-            email=f"admin{DEMO_EMAIL_DOMAIN}",
+            email=f"admin@{DEMO_EMAIL_DOMAIN.lstrip('.')}",
             password_hash=pw_hash,
             full_name="Network Admin (Demo)",
             role=UserRole.NETWORK_ADMIN,

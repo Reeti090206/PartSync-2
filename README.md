@@ -111,7 +111,7 @@ python scripts/seed_nagpur_demo.py --reset  # Remove synthetic demo data only
 | **Factory Alpha (MIHAN Demo)** | Factory — MIHAN, Nagpur | `buyer@alpha-mihan.demo.partsync.example.com` | 0 units `6205-2RS` |
 | **Factory Beta (Hingna MIDC Demo)** | Factory — Hingna, Nagpur | `ops@beta-hingna.demo.partsync.example.com` | 3 units `6205-2RS` |
 | **Industrial Supplies (Butibori Demo)** | Supplier — Butibori, Nagpur | `sales@butibori-supplies.demo.partsync.example.com` | 8 units `6205-2RS`, 6 units `6205-ZZ` |
-| **Network Governance (Demo)** | Network Admin | `admin.demo.partsync.example.com` | — |
+| **Network Governance (Demo)** | Network Admin | `admin@demo.partsync.example.com` | — |
 
 ---
 
