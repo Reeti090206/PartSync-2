@@ -11,6 +11,7 @@ from app.modules.shield import service
 from app.modules.shield.schemas import (
     ShieldActionNoteRequest,
     ShieldBuyerMatchResponse,
+    ShieldConsentDecisionRequest,
     ShieldRequestCreate,
     ShieldRequestListResponse,
     ShieldRequestResponse,
@@ -127,4 +128,46 @@ def reject_incoming_shield_request(
 ) -> ShieldSupplierRequestResponse:
     note = payload.note if payload else None
     match = service.respond_to_introduction(db, match_id, accept=False, note=note, current_user=current_user)
+    return service.build_supplier_request_response(match)
+
+
+@router.post(
+    "/matches/{match_id}/buyer-consent",
+    response_model=ShieldBuyerMatchResponse,
+    summary="Buyer approves or declines identity disclosure (contact reveals only on mutual approval)",
+)
+def submit_buyer_consent(
+    match_id: UUID,
+    payload: ShieldConsentDecisionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ShieldBuyerMatchResponse:
+    match = service.submit_buyer_consent(
+        db,
+        match_id,
+        approved=payload.approved,
+        note=payload.note,
+        current_user=current_user,
+    )
+    return service.build_buyer_match_response(match)
+
+
+@router.post(
+    "/incoming/{match_id}/supplier-consent",
+    response_model=ShieldSupplierRequestResponse,
+    summary="Supplier approves or declines identity disclosure (contact reveals only on mutual approval)",
+)
+def submit_supplier_consent(
+    match_id: UUID,
+    payload: ShieldConsentDecisionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ShieldSupplierRequestResponse:
+    match = service.submit_supplier_consent(
+        db,
+        match_id,
+        approved=payload.approved,
+        note=payload.note,
+        current_user=current_user,
+    )
     return service.build_supplier_request_response(match)

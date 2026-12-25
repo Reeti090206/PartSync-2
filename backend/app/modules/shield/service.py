@@ -437,3 +437,81 @@ def respond_to_introduction(
         match.supplier_note = note.strip()
     db.commit()
     return _get_match_with_relations(db, match.id)
+
+
+def _apply_consent_update(match: ShieldMatch, note: Optional[str], *, is_buyer: bool) -> None:
+    if note and note.strip():
+        if is_buyer:
+            match.buyer_note = note.strip()
+        else:
+            match.supplier_note = note.strip()
+
+    if (
+        match.buyer_consent == ShieldConsentStatus.DECLINED
+        or match.supplier_consent == ShieldConsentStatus.DECLINED
+    ):
+        match.introduction_status = ShieldIntroductionStatus.DECLINED
+        match.revealed_at = None
+    elif (
+        match.buyer_consent == ShieldConsentStatus.APPROVED
+        and match.supplier_consent == ShieldConsentStatus.APPROVED
+    ):
+        match.introduction_status = ShieldIntroductionStatus.MUTUALLY_APPROVED
+        if match.revealed_at is None:
+            match.revealed_at = datetime.now(timezone.utc)
+
+
+def submit_buyer_consent(
+    db: Session,
+    match_id: UUID,
+    *,
+    approved: bool,
+    note: Optional[str],
+    current_user: User,
+) -> ShieldMatch:
+    """Buyer factory approves or declines identity disclosure after supplier acceptance."""
+    match = _get_match_with_relations(db, match_id)
+    ensure_org_access(current_user, match.shield_request.buyer_org_id, allow_network_admin=False)
+
+    if match.introduction_status not in (
+        ShieldIntroductionStatus.SUPPLIER_ACCEPTED,
+        ShieldIntroductionStatus.MUTUALLY_APPROVED,
+    ):
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "CONSENT_NOT_ALLOWED",
+            f"Buyer consent requires supplier acceptance first (current status: {match.introduction_status.value}).",
+        )
+
+    match.buyer_consent = ShieldConsentStatus.APPROVED if approved else ShieldConsentStatus.DECLINED
+    _apply_consent_update(match, note, is_buyer=True)
+    db.commit()
+    return _get_match_with_relations(db, match.id)
+
+
+def submit_supplier_consent(
+    db: Session,
+    match_id: UUID,
+    *,
+    approved: bool,
+    note: Optional[str],
+    current_user: User,
+) -> ShieldMatch:
+    """Supplier factory approves or declines identity disclosure after accepting introduction."""
+    match = _get_match_with_relations(db, match_id)
+    ensure_org_access(current_user, match.supplier_org_id, allow_network_admin=False)
+
+    if match.introduction_status not in (
+        ShieldIntroductionStatus.SUPPLIER_ACCEPTED,
+        ShieldIntroductionStatus.MUTUALLY_APPROVED,
+    ):
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "CONSENT_NOT_ALLOWED",
+            f"Supplier consent requires prior acceptance (current status: {match.introduction_status.value}).",
+        )
+
+    match.supplier_consent = ShieldConsentStatus.APPROVED if approved else ShieldConsentStatus.DECLINED
+    _apply_consent_update(match, note, is_buyer=False)
+    db.commit()
+    return _get_match_with_relations(db, match.id)

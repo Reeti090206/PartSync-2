@@ -496,3 +496,106 @@ def test_phase4_supplier_request_workflow_accept_and_reject(shield_env: dict[str
     assert rej.json()["introduction_status"] == "SUPPLIER_REJECTED"
 
 
+def test_phase5_mutual_consent_all_combinations(shield_env: dict[str, object]) -> None:
+    client = cast(TestClient, shield_env["client"])
+    headers_a = cast(dict[str, str], shield_env["headers_a"])
+    headers_b = cast(dict[str, str], shield_env["headers_b"])
+
+    # Helper to create a request, request intro on both matches, and have supplier accept both
+    req_res = client.post(
+        "/api/v1/shield/requests",
+        json={
+            "part_number": "6205-2RS",
+            "part_name": "Deep Groove Ball Bearing 6205-2RS",
+            "requested_quantity": 2,
+        },
+        headers=headers_a,
+    )
+    assert req_res.status_code == 201
+    m1_id = req_res.json()["matches"][0]["id"]
+    m2_id = req_res.json()["matches"][1]["id"]
+
+    for mid in (m1_id, m2_id):
+        assert client.post(f"/api/v1/shield/matches/{mid}/request-introduction", headers=headers_a).status_code == 200
+        assert client.post(f"/api/v1/shield/incoming/{mid}/accept", headers=headers_b).status_code == 200
+
+    # Cross-org consent must be blocked (403)
+    assert client.post(f"/api/v1/shield/matches/{m1_id}/buyer-consent", json={"approved": True}, headers=headers_b).status_code == 403
+    assert client.post(f"/api/v1/shield/incoming/{m1_id}/supplier-consent", json={"approved": True}, headers=headers_a).status_code == 403
+
+    # Case 1: Only buyer approves -> identity MUST stay hidden
+    b_only = client.post(
+        f"/api/v1/shield/matches/{m1_id}/buyer-consent",
+        json={"approved": True},
+        headers=headers_a,
+    )
+    assert b_only.status_code == 200
+    assert b_only.json()["buyer_consent"] == "APPROVED"
+    assert b_only.json()["supplier_consent"] == "PENDING"
+    assert b_only.json()["mutual_approval"] is False
+    assert b_only.json()["revealed_contact"] is None
+    assert "Beta Rival Manufacturing" not in b_only.text
+
+    # Case 2: Supplier declines after buyer approved -> DECLINED, identity stays hidden
+    s_dec = client.post(
+        f"/api/v1/shield/incoming/{m1_id}/supplier-consent",
+        json={"approved": False, "note": "Competitor policy restriction."},
+        headers=headers_b,
+    )
+    assert s_dec.status_code == 200
+    assert s_dec.json()["introduction_status"] == "DECLINED"
+    assert s_dec.json()["mutual_approval"] is False
+    assert s_dec.json()["revealed_contact"] is None
+    assert "Alpha Precision Works" not in s_dec.text
+
+    # Case 3: Only supplier approves -> identity MUST stay hidden
+    s_only = client.post(
+        f"/api/v1/shield/incoming/{m2_id}/supplier-consent",
+        json={"approved": True},
+        headers=headers_b,
+    )
+    assert s_only.status_code == 200
+    assert s_only.json()["mutual_approval"] is False
+    assert s_only.json()["revealed_contact"] is None
+    assert "Alpha Precision Works" not in s_only.text
+
+    # Case 4: Buyer also approves -> MUTUALLY_APPROVED, both see contact info
+    b_both = client.post(
+        f"/api/v1/shield/matches/{m2_id}/buyer-consent",
+        json={"approved": True},
+        headers=headers_a,
+    )
+    assert b_both.status_code == 200
+    b_data = b_both.json()
+    assert b_data["introduction_status"] == "MUTUALLY_APPROVED"
+    assert b_data["mutual_approval"] is True
+    assert b_data["revealed_contact"]["organization_name"] == "Beta Rival Manufacturing"
+    assert b_data["revealed_contact"]["contact_email"] == "ops@beta-rival.example.com"
+
+    # Supplier now also sees buyer's revealed contact
+    inc_final = client.get("/api/v1/shield/incoming", headers=headers_b).json()
+    m2_sup = next(item for item in inc_final["items"] if item["match_id"] == m2_id)
+    assert m2_sup["mutual_approval"] is True
+    assert m2_sup["revealed_contact"]["organization_name"] == "Alpha Precision Works"
+    assert m2_sup["revealed_contact"]["contact_email"] == "buyer@alpha-secret.example.com"
+
+    # Case 5: Buyer declines on a new request
+    req2 = client.post(
+        "/api/v1/shield/requests",
+        json={"part_number": "6205-2RS", "part_name": "Bearing", "requested_quantity": 1},
+        headers=headers_a,
+    ).json()
+    m3_id = req2["matches"][0]["id"]
+    client.post(f"/api/v1/shield/matches/{m3_id}/request-introduction", headers=headers_a)
+    client.post(f"/api/v1/shield/incoming/{m3_id}/accept", headers=headers_b)
+    b_dec = client.post(
+        f"/api/v1/shield/matches/{m3_id}/buyer-consent",
+        json={"approved": False},
+        headers=headers_a,
+    )
+    assert b_dec.status_code == 200
+    assert b_dec.json()["introduction_status"] == "DECLINED"
+    assert b_dec.json()["revealed_contact"] is None
+
+
+
