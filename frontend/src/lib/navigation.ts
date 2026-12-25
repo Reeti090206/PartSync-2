@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Building2,
   ClipboardList,
+  EyeOff,
   Factory,
   FileSpreadsheet,
   LayoutDashboard,
@@ -43,6 +44,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           href: "/search",
           label: "Parts & Stock Search",
           icon: Search,
+          section: "Operations",
+        },
+        {
+          href: "/blind-discovery",
+          label: "Blind Discovery",
+          icon: EyeOff,
           section: "Operations",
         },
         {
@@ -107,6 +114,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           href: "/search",
           label: "Network Stock Search",
           icon: Search,
+          section: "Operations",
+        },
+        {
+          href: "/blind-discovery",
+          label: "Blind Discovery",
+          icon: EyeOff,
           section: "Operations",
         },
         {

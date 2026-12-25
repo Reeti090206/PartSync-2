@@ -1,7 +1,14 @@
 import { clearStoredToken, getStoredToken } from "@/lib/auth";
 import type {
+  AcceptBlindOfferResponse,
   ApiErrorBody,
   BackorderCancelRequest,
+  BlindDiscoveryPreferencesResponse,
+  BlindDiscoveryPreferencesUpdateRequest,
+  BlindRequestListResponse,
+  BlindRequestResponse,
+  BlindSearchRequest,
+  BlindSearchResponse,
   CarrierAdapterInfoResponse,
   DeliveryConfirmRequest,
   DeliveryConfirmationResponse,
@@ -879,6 +886,88 @@ export const api = {
       apiRequest<InventoryMovementResponse[]>(
         `/shipments/${shipmentId}/inventory-movements`,
         { method: "GET" }
+      ),
+  },
+
+  blindDiscovery: {
+    getPreferences: () =>
+      apiRequest<BlindDiscoveryPreferencesResponse>(
+        "/blind-discovery/preferences",
+        { method: "GET" }
+      ),
+
+    updatePreferences: (payload: BlindDiscoveryPreferencesUpdateRequest) =>
+      apiRequest<BlindDiscoveryPreferencesResponse>(
+        "/blind-discovery/preferences",
+        { method: "PATCH", body: payload }
+      ),
+
+    search: (payload: BlindSearchRequest) =>
+      apiRequest<BlindSearchResponse>("/blind-discovery/search", {
+        method: "POST",
+        body: payload,
+      }),
+
+    createRequest: (payload: {
+      anon_supplier_ref: string;
+      required_quantity: number;
+      delivery_requirements?: string;
+    }) =>
+      apiRequest<BlindRequestResponse>("/blind-discovery/requests", {
+        method: "POST",
+        body: payload,
+      }),
+
+    listRequests: (role?: "BUYER" | "SUPPLIER") =>
+      apiRequest<BlindRequestListResponse>(
+        `/blind-discovery/requests${role ? `?role=${role}` : ""}`,
+        { method: "GET" }
+      ),
+
+    respondRequest: (requestId: string, action: "ACCEPT" | "REJECT") =>
+      apiRequest<BlindRequestResponse>(
+        `/blind-discovery/requests/${requestId}/respond`,
+        { method: "POST", body: { action } }
+      ),
+
+    submitOffer: (
+      requestId: string,
+      payload: {
+        offered_quantity: number;
+        unit_price: string;
+        currency?: string;
+        condition: string;
+        delivery_estimate: string;
+        notes?: string;
+      }
+    ) =>
+      apiRequest<BlindRequestResponse>(
+        `/blind-discovery/requests/${requestId}/offers`,
+        { method: "POST", body: payload }
+      ),
+
+    requestDisclosure: (requestId: string) =>
+      apiRequest<BlindRequestResponse>(
+        `/blind-discovery/requests/${requestId}/disclosure/request`,
+        { method: "POST" }
+      ),
+
+    approveDisclosure: (requestId: string) =>
+      apiRequest<BlindRequestResponse>(
+        `/blind-discovery/requests/${requestId}/disclosure/approve`,
+        { method: "POST" }
+      ),
+
+    rejectDisclosure: (requestId: string) =>
+      apiRequest<BlindRequestResponse>(
+        `/blind-discovery/requests/${requestId}/disclosure/reject`,
+        { method: "POST" }
+      ),
+
+    acceptOffer: (offerId: string) =>
+      apiRequest<AcceptBlindOfferResponse>(
+        `/blind-discovery/offers/${offerId}/accept`,
+        { method: "POST" }
       ),
   },
 };

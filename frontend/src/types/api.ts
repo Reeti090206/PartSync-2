@@ -1131,3 +1131,115 @@ export interface EligiblePurchaseOrderListResponse {
   page_size: number;
   total_pages: number;
 }
+
+// --- Blind Inventory Discovery (Phase 1: Organization Privacy Preferences) ---
+
+export interface BlindDiscoveryPreferencesResponse {
+  organization_id: string;
+  blind_discovery_enabled: boolean;
+  blind_allow_exact_match: boolean;
+  blind_allow_potential_match: boolean;
+  blind_min_order_quantity: number;
+  blind_permitted_categories: string[];
+  updated_at: string;
+}
+
+export interface BlindDiscoveryPreferencesUpdateRequest {
+  blind_discovery_enabled?: boolean;
+  blind_allow_exact_match?: boolean;
+  blind_allow_potential_match?: boolean;
+  blind_min_order_quantity?: number;
+  blind_permitted_categories?: string[];
+}
+
+export interface BlindSearchRequest {
+  query: string;
+  required_quantity: number;
+  category?: string;
+  manufacturer?: string;
+}
+
+export interface BlindSearchResultItem {
+  anon_supplier_ref: string;
+  part_id: string;
+  canonical_part_number: string;
+  part_name: string;
+  manufacturer?: string | null;
+  category?: string | null;
+  specs: Record<string, unknown>;
+  match_type: string;
+  compatibility_classification: string;
+  requires_engineering_validation: boolean;
+  condition: PartCondition;
+  availability_band: string;
+  distance_band: string;
+}
+
+export interface BlindSearchResponse {
+  query: string;
+  required_quantity: number;
+  total: number;
+  items: BlindSearchResultItem[];
+}
+
+export interface BlindOfferResponse {
+  id: string;
+  offered_quantity: number;
+  unit_price: string | number;
+  currency: string;
+  condition: PartCondition;
+  delivery_estimate: string;
+  notes?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface DisclosedOrganizationInfo {
+  organization_id: string;
+  name: string;
+  org_type: string;
+  city: string;
+  state: string;
+  country: string;
+  contact_email: string;
+  contact_phone?: string | null;
+}
+
+export interface BlindRequestResponse {
+  id: string;
+  request_number: string;
+  role: "BUYER" | "SUPPLIER";
+  anon_buyer_ref: string;
+  anon_supplier_ref: string;
+  part_id: string;
+  requested_part_number: string;
+  requested_part_name: string;
+  required_quantity: number;
+  specifications: Record<string, unknown>;
+  delivery_requirements?: string | null;
+  status: string;
+  disclosure_status: "HIDDEN" | "PENDING" | "DISCLOSED" | "REJECTED";
+  disclosure_requested_by?: "BUYER" | "SUPPLIER" | null;
+  buyer_disclosure_approved: boolean;
+  supplier_disclosure_approved: boolean;
+  disclosed_at?: string | null;
+  disclosed_partner?: DisclosedOrganizationInfo | null;
+  accepted_offer_id?: string | null;
+  purchase_order_id?: string | null;
+  offers: BlindOfferResponse[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BlindRequestListResponse {
+  items: BlindRequestResponse[];
+  total: number;
+}
+
+export interface AcceptBlindOfferResponse {
+  request: BlindRequestResponse;
+  offer: BlindOfferResponse;
+  purchase_order_id: string;
+  po_number: string;
+  reserved_quantity: number;
+}
