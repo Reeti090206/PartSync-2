@@ -56,6 +56,9 @@ EXPECTED_TABLES = {
     "delivery_confirmations",
     "delivery_exceptions",
     "inventory_fulfilment_movements",
+    "blind_discovery_matches",
+    "blind_requests",
+    "blind_offers",
 }
 
 
