@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   PackageCheck,
   Search,
+  Shield,
   ShieldCheck,
   Truck,
 } from "lucide-react";
@@ -43,6 +44,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           href: "/search",
           label: "Parts & Stock Search",
           icon: Search,
+          section: "Operations",
+        },
+        {
+          href: "/shield",
+          label: "Private Discovery",
+          icon: Shield,
           section: "Operations",
         },
         {
@@ -83,6 +90,12 @@ export function getNavigationItems(user: UserProfile | null): NavItem[] {
           href: "/rfqs",
           label: "Incoming RFQs & Quotes",
           icon: ClipboardList,
+          section: "Operations",
+        },
+        {
+          href: "/shield",
+          label: "Private Discovery",
+          icon: Shield,
           section: "Operations",
         },
         {

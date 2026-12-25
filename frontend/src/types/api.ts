@@ -1131,3 +1131,105 @@ export interface EligiblePurchaseOrderListResponse {
   page_size: number;
   total_pages: number;
 }
+
+export type ShieldUrgency = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type ShieldMatchType =
+  | "EXACT_PART_NUMBER"
+  | "NORMALIZED_PART_NUMBER"
+  | "PART_NAME_MATCH"
+  | "POTENTIAL_ALTERNATIVE";
+export type ShieldAvailabilityBand = "SUFFICIENT" | "PARTIAL";
+export type ShieldIntroductionStatus =
+  | "DISCOVERED"
+  | "INTRO_REQUESTED"
+  | "SUPPLIER_ACCEPTED"
+  | "SUPPLIER_REJECTED"
+  | "MUTUALLY_APPROVED"
+  | "DECLINED";
+export type ShieldConsentStatus = "PENDING" | "APPROVED" | "DECLINED";
+
+export interface ShieldRevealedContact {
+  organization_id: string;
+  organization_name: string;
+  org_type: OrgType;
+  city: string;
+  state: string;
+  address: string;
+  contact_email: string;
+  contact_phone?: string | null;
+}
+
+export interface ShieldRequestCreate {
+  part_number?: string | null;
+  part_name: string;
+  requested_quantity: number;
+  urgency?: ShieldUrgency;
+  notes?: string | null;
+}
+
+export interface ShieldBuyerMatchResponse {
+  id: string;
+  anonymous_label: string;
+  match_type: ShieldMatchType;
+  part_id: string;
+  canonical_part_number: string;
+  part_name: string;
+  category: string;
+  manufacturer?: string | null;
+  condition: string;
+  availability_band: ShieldAvailabilityBand;
+  region_label: string;
+  introduction_status: ShieldIntroductionStatus;
+  buyer_consent: ShieldConsentStatus;
+  supplier_consent: ShieldConsentStatus;
+  mutual_approval: boolean;
+  revealed_at?: string | null;
+  revealed_contact?: ShieldRevealedContact | null;
+}
+
+export interface ShieldRequestResponse {
+  id: string;
+  requested_part_number?: string | null;
+  normalized_part_number?: string | null;
+  part_name: string;
+  requested_quantity: number;
+  urgency: ShieldUrgency;
+  notes?: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  matches: ShieldBuyerMatchResponse[];
+}
+
+export interface ShieldRequestListResponse {
+  items: ShieldRequestResponse[];
+  total: number;
+}
+
+export interface ShieldSupplierRequestResponse {
+  match_id: string;
+  shield_request_id: string;
+  anonymous_buyer_label: string;
+  requested_part_number?: string | null;
+  requested_part_name: string;
+  requested_quantity: number;
+  urgency: ShieldUrgency;
+  notes?: string | null;
+  match_type: ShieldMatchType;
+  availability_band: ShieldAvailabilityBand;
+  condition: string;
+  introduction_status: ShieldIntroductionStatus;
+  buyer_consent: ShieldConsentStatus;
+  supplier_consent: ShieldConsentStatus;
+  mutual_approval: boolean;
+  buyer_note?: string | null;
+  supplier_note?: string | null;
+  created_at: string;
+  revealed_at?: string | null;
+  revealed_contact?: ShieldRevealedContact | null;
+}
+
+export interface ShieldSupplierRequestListResponse {
+  items: ShieldSupplierRequestResponse[];
+  total: number;
+}

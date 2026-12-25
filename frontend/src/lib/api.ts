@@ -56,6 +56,12 @@ import type {
   ShipmentResponse,
   ShipmentStatus,
   ShipmentStatusUpdateRequest,
+  ShieldBuyerMatchResponse,
+  ShieldRequestCreate,
+  ShieldRequestListResponse,
+  ShieldRequestResponse,
+  ShieldSupplierRequestListResponse,
+  ShieldSupplierRequestResponse,
   StockDiscoveryRequest,
   StockDiscoveryResponse,
   SupplierDiscoveryResponse,
@@ -879,6 +885,58 @@ export const api = {
       apiRequest<InventoryMovementResponse[]>(
         `/shipments/${shipmentId}/inventory-movements`,
         { method: "GET" }
+      ),
+  },
+
+  shield: {
+    createRequest: (payload: ShieldRequestCreate) =>
+      apiRequest<ShieldRequestResponse>("/shield/requests", {
+        method: "POST",
+        body: payload,
+      }),
+
+    listRequests: () =>
+      apiRequest<ShieldRequestListResponse>("/shield/requests", {
+        method: "GET",
+      }),
+
+    requestIntroduction: (matchId: string, note?: string) =>
+      apiRequest<ShieldBuyerMatchResponse>(
+        `/shield/matches/${matchId}/request-introduction`,
+        { method: "POST", body: note ? { note } : undefined }
+      ),
+
+    submitBuyerConsent: (matchId: string, approved: boolean, note?: string) =>
+      apiRequest<ShieldBuyerMatchResponse>(
+        `/shield/matches/${matchId}/buyer-consent`,
+        { method: "POST", body: { approved, note: note || null } }
+      ),
+
+    listIncoming: () =>
+      apiRequest<ShieldSupplierRequestListResponse>("/shield/incoming", {
+        method: "GET",
+      }),
+
+    acceptIncoming: (matchId: string, note?: string) =>
+      apiRequest<ShieldSupplierRequestResponse>(
+        `/shield/incoming/${matchId}/accept`,
+        { method: "POST", body: note ? { note } : undefined }
+      ),
+
+    rejectIncoming: (matchId: string, note?: string) =>
+      apiRequest<ShieldSupplierRequestResponse>(
+        `/shield/incoming/${matchId}/reject`,
+        { method: "POST", body: note ? { note } : undefined }
+      ),
+
+    submitSupplierConsent: (
+      matchId: string,
+      approved: boolean,
+      note?: string
+    ) =>
+      apiRequest<ShieldSupplierRequestResponse>(
+        `/shield/incoming/${matchId}/supplier-consent`,
+        { method: "POST", body: { approved, note: note || null } }
       ),
   },
 };
