@@ -417,3 +417,82 @@ def test_phase3_anonymous_matching_exact_normalized_partial_and_none(shield_env:
     assert res_none.status_code == 201
     assert res_none.json()["matches"] == []
 
+
+def test_phase4_supplier_request_workflow_accept_and_reject(shield_env: dict[str, object]) -> None:
+    client = cast(TestClient, shield_env["client"])
+    headers_a = cast(dict[str, str], shield_env["headers_a"])
+    headers_b = cast(dict[str, str], shield_env["headers_b"])
+
+    # Buyer creates request -> 2 matches (exact + alt)
+    res_create = client.post(
+        "/api/v1/shield/requests",
+        json={
+            "part_number": "6205-2RS",
+            "part_name": "Deep Groove Ball Bearing 6205-2RS",
+            "requested_quantity": 4,
+        },
+        headers=headers_a,
+    )
+    assert res_create.status_code == 201
+    matches = res_create.json()["matches"]
+    match_exact_id = matches[0]["id"]
+    match_alt_id = matches[1]["id"]
+
+    # Before buyer requests intro, supplier sees 0 incoming requests
+    assert client.get("/api/v1/shield/incoming", headers=headers_b).json()["total"] == 0
+
+    # Factory B cannot trigger request-introduction on Factory A's match
+    assert (
+        client.post(
+            f"/api/v1/shield/matches/{match_exact_id}/request-introduction",
+            headers=headers_b,
+        ).status_code
+        == 403
+    )
+
+    # Buyer requests introduction on both matches
+    r1 = client.post(
+        f"/api/v1/shield/matches/{match_exact_id}/request-introduction",
+        json={"note": "Need urgent replacement for line 2."},
+        headers=headers_a,
+    )
+    assert r1.status_code == 200
+    assert r1.json()["introduction_status"] == "INTRO_REQUESTED"
+
+    r2 = client.post(
+        f"/api/v1/shield/matches/{match_alt_id}/request-introduction",
+        headers=headers_a,
+    )
+    assert r2.status_code == 200
+
+    # Supplier sees 2 incoming requests, with buyer identity hidden
+    inc = client.get("/api/v1/shield/incoming", headers=headers_b)
+    assert inc.status_code == 200
+    assert inc.json()["total"] == 2
+    assert "Alpha Precision Works" not in inc.text
+    assert "buyer@alpha-secret.example.com" not in inc.text
+
+    # Factory A cannot accept/reject on behalf of Factory B
+    assert client.post(f"/api/v1/shield/incoming/{match_exact_id}/accept", headers=headers_a).status_code == 403
+
+    # Supplier accepts exact match -> SUPPLIER_ACCEPTED (identity still hidden)
+    acc = client.post(
+        f"/api/v1/shield/incoming/{match_exact_id}/accept",
+        json={"note": "We can supply this."},
+        headers=headers_b,
+    )
+    assert acc.status_code == 200
+    assert acc.json()["introduction_status"] == "SUPPLIER_ACCEPTED"
+    assert acc.json()["mutual_approval"] is False
+    assert acc.json()["revealed_contact"] is None
+
+    # Supplier rejects alt match -> SUPPLIER_REJECTED
+    rej = client.post(
+        f"/api/v1/shield/incoming/{match_alt_id}/reject",
+        json={"note": "Keeping alt stock for internal maintenance."},
+        headers=headers_b,
+    )
+    assert rej.status_code == 200
+    assert rej.json()["introduction_status"] == "SUPPLIER_REJECTED"
+
+

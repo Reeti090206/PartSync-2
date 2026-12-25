@@ -350,3 +350,90 @@ def create_shield_request(
 
     db.commit()
     return get_buyer_request(db, req.id, current_user)
+
+
+def _get_match_with_relations(db: Session, match_id: UUID) -> ShieldMatch:
+    stmt = (
+        select(ShieldMatch)
+        .options(
+            joinedload(ShieldMatch.shield_request).joinedload(ShieldRequest.buyer_org),
+            joinedload(ShieldMatch.supplier_org),
+            joinedload(ShieldMatch.part),
+        )
+        .where(ShieldMatch.id == match_id)
+    )
+    match = db.execute(stmt).unique().scalar_one_or_none()
+    if match is None:
+        raise not_found("SHIELD_MATCH_NOT_FOUND", "Shield match not found.")
+    return match
+
+
+def request_introduction(
+    db: Session,
+    match_id: UUID,
+    note: Optional[str],
+    current_user: User,
+) -> ShieldMatch:
+    """Buyer factory requests an anonymous introduction to a matched supplier."""
+    match = _get_match_with_relations(db, match_id)
+    ensure_org_access(current_user, match.shield_request.buyer_org_id, allow_network_admin=False)
+
+    if match.introduction_status != ShieldIntroductionStatus.DISCOVERED:
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "INVALID_STATE_TRANSITION",
+            f"Introduction cannot be requested from status {match.introduction_status.value}.",
+        )
+
+    match.introduction_status = ShieldIntroductionStatus.INTRO_REQUESTED
+    match.buyer_note = note.strip() if note and note.strip() else None
+    db.commit()
+    return _get_match_with_relations(db, match.id)
+
+
+def list_supplier_incoming_requests(db: Session, current_user: User) -> List[ShieldMatch]:
+    """List incoming anonymous introduction requests for the authenticated supplier."""
+    stmt = (
+        select(ShieldMatch)
+        .options(
+            joinedload(ShieldMatch.shield_request).joinedload(ShieldRequest.buyer_org),
+            joinedload(ShieldMatch.supplier_org),
+            joinedload(ShieldMatch.part),
+        )
+        .where(
+            ShieldMatch.supplier_org_id == current_user.organization_id,
+            ShieldMatch.introduction_status != ShieldIntroductionStatus.DISCOVERED,
+        )
+        .order_by(ShieldMatch.updated_at.desc())
+    )
+    return list(db.execute(stmt).unique().scalars().all())
+
+
+def respond_to_introduction(
+    db: Session,
+    match_id: UUID,
+    *,
+    accept: bool,
+    note: Optional[str],
+    current_user: User,
+) -> ShieldMatch:
+    """Supplier accepts or rejects an anonymous introduction request."""
+    match = _get_match_with_relations(db, match_id)
+    ensure_org_access(current_user, match.supplier_org_id, allow_network_admin=False)
+
+    if match.introduction_status != ShieldIntroductionStatus.INTRO_REQUESTED:
+        raise AppException(
+            status.HTTP_409_CONFLICT,
+            "INVALID_STATE_TRANSITION",
+            f"Cannot respond to introduction in status {match.introduction_status.value}.",
+        )
+
+    match.introduction_status = (
+        ShieldIntroductionStatus.SUPPLIER_ACCEPTED
+        if accept
+        else ShieldIntroductionStatus.SUPPLIER_REJECTED
+    )
+    if note and note.strip():
+        match.supplier_note = note.strip()
+    db.commit()
+    return _get_match_with_relations(db, match.id)
