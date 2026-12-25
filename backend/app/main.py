@@ -6,6 +6,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.db.session import check_database_health
 from app.modules.auth.router import router as auth_router
+from app.modules.blind_discovery.router import router as blind_discovery_router
 from app.modules.imports.router import router as imports_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.logistics.router import router as logistics_router
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
         {"name": "Procurement Network", "description": "RFQs, supplier quotations, quote comparisons, purchase orders, and procurement tracking."},
         {"name": "Logistics", "description": "Shipments, dispatch, carrier tracking, partial fulfilment, delivery confirmation, and exceptions."},
         {"name": "Notifications", "description": "Organization-scoped in-app procurement alerts and read-state management."},
+        {"name": "Blind Discovery", "description": "Organization-level privacy preferences for Blind Inventory Discovery participation."},
     ]
 
     application = FastAPI(
@@ -88,6 +90,7 @@ def create_app() -> FastAPI:
     application.include_router(procurement_network_router)
     application.include_router(logistics_router)
     application.include_router(notifications_router)
+    application.include_router(blind_discovery_router)
 
     return application
 

@@ -28,6 +28,7 @@ import {
   LoadingState,
   Spinner,
 } from "@/components/ui/states";
+import { BlindDiscoveryPrivacyCard } from "@/components/blind-discovery/privacy-preferences-card";
 import { SupplierProfileSettingsCard } from "@/components/suppliers/supplier-profile-settings-card";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError } from "@/lib/api";
@@ -460,6 +461,7 @@ export default function OrganizationProfilePage() {
       </Dialog>
 
       <SupplierProfileSettingsCard />
+      <BlindDiscoveryPrivacyCard />
     </div>
   );
 }

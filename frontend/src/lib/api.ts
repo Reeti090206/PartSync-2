@@ -2,6 +2,8 @@ import { clearStoredToken, getStoredToken } from "@/lib/auth";
 import type {
   ApiErrorBody,
   BackorderCancelRequest,
+  BlindDiscoveryPreferencesResponse,
+  BlindDiscoveryPreferencesUpdateRequest,
   CarrierAdapterInfoResponse,
   DeliveryConfirmRequest,
   DeliveryConfirmationResponse,
@@ -879,6 +881,20 @@ export const api = {
       apiRequest<InventoryMovementResponse[]>(
         `/shipments/${shipmentId}/inventory-movements`,
         { method: "GET" }
+      ),
+  },
+
+  blindDiscovery: {
+    getPreferences: () =>
+      apiRequest<BlindDiscoveryPreferencesResponse>(
+        "/blind-discovery/preferences",
+        { method: "GET" }
+      ),
+
+    updatePreferences: (payload: BlindDiscoveryPreferencesUpdateRequest) =>
+      apiRequest<BlindDiscoveryPreferencesResponse>(
+        "/blind-discovery/preferences",
+        { method: "PATCH", body: payload }
       ),
   },
 };

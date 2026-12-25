@@ -1131,3 +1131,23 @@ export interface EligiblePurchaseOrderListResponse {
   page_size: number;
   total_pages: number;
 }
+
+// --- Blind Inventory Discovery (Phase 1: Organization Privacy Preferences) ---
+
+export interface BlindDiscoveryPreferencesResponse {
+  organization_id: string;
+  blind_discovery_enabled: boolean;
+  blind_allow_exact_match: boolean;
+  blind_allow_potential_match: boolean;
+  blind_min_order_quantity: number;
+  blind_permitted_categories: string[];
+  updated_at: string;
+}
+
+export interface BlindDiscoveryPreferencesUpdateRequest {
+  blind_discovery_enabled?: boolean;
+  blind_allow_exact_match?: boolean;
+  blind_allow_potential_match?: boolean;
+  blind_min_order_quantity?: number;
+  blind_permitted_categories?: string[];
+}

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     JSON,
     String,
     Text,
@@ -36,6 +37,7 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_orgs_latitude_range"),
         CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_orgs_longitude_range"),
+        CheckConstraint("blind_min_order_quantity >= 1", name="ck_orgs_blind_min_qty_positive"),
         Index("idx_orgs_type_status", "org_type", "verification_status"),
         Index("idx_orgs_location", "location", postgresql_using="gist"),
     )
@@ -89,6 +91,26 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     public_contact_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     public_contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+
+    # Blind Inventory Discovery privacy preferences (Phase 1)
+    blind_discovery_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    blind_allow_exact_match: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    blind_allow_potential_match: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    blind_min_order_quantity: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    blind_permitted_categories: Mapped[List[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
 
     users: Mapped[List["User"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
     inventory_items: Mapped[List["Inventory"]] = relationship(
