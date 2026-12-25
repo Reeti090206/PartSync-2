@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-from uuid import UUID
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Set, Tuple
+from uuid import UUID, uuid4
 
+from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.exceptions import not_found
+from app.core.exceptions import AppException, not_found
 from app.core.rbac import ensure_org_access
-from app.db.enums import ShieldConsentStatus
+from app.db.enums import (
+    InventoryVerificationStatus,
+    ShieldAvailabilityBand,
+    ShieldConsentStatus,
+    ShieldIntroductionStatus,
+    ShieldMatchType,
+    ShieldRequestStatus,
+    VerificationStatus,
+)
 from app.modules.auth.models import User
+from app.modules.inventory.models import Inventory
+from app.modules.normalization.models import Part, PartAlias
+from app.modules.normalization.rules import normalize_part_number
 from app.modules.organizations.models import Organization
 from app.modules.shield.models import ShieldMatch, ShieldRequest
 from app.modules.shield.schemas import (
     ShieldBuyerMatchResponse,
+    ShieldRequestCreate,
     ShieldRequestResponse,
     ShieldRevealedContact,
     ShieldSupplierRequestResponse,
@@ -157,3 +171,182 @@ def get_buyer_request(db: Session, request_id: UUID, current_user: User) -> Shie
         raise not_found("SHIELD_REQUEST_NOT_FOUND", "Shield request not found.")
     ensure_org_access(current_user, req.buyer_org_id, allow_network_admin=False)
     return req
+
+
+def _normalize_text_tokens(text: str) -> Set[str]:
+    """Normalize a part name/description into lowercase alphanumeric tokens."""
+    cleaned = "".join(ch.lower() if ch.isalnum() else " " for ch in (text or ""))
+    return {tok for tok in cleaned.split() if len(tok) >= 2}
+
+
+def _classify_inventory_match(
+    *,
+    inv: Inventory,
+    part: Part,
+    raw_pn: Optional[str],
+    norm_pn: Optional[str],
+    req_tokens: Set[str],
+    alias_norm_map: Dict[UUID, Set[str]],
+    exact_target_parts: List[Part],
+) -> Optional[ShieldMatchType]:
+    """Classify an inventory item against a ShieldRequest without leaking raw data."""
+    canon_pn_raw = (part.canonical_part_number or "").strip().upper()
+    canon_pn_norm = normalize_part_number(part.canonical_part_number)
+    orig_pn_raw = (inv.original_part_number or "").strip().upper()
+    orig_pn_norm = normalize_part_number(inv.original_part_number)
+    part_aliases = alias_norm_map.get(part.id, set())
+
+    if raw_pn:
+        raw_upper = raw_pn.strip().upper()
+        if canon_pn_raw == raw_upper or orig_pn_raw == raw_upper:
+            return ShieldMatchType.EXACT_PART_NUMBER
+
+    if norm_pn:
+        if canon_pn_norm == norm_pn or orig_pn_norm == norm_pn or norm_pn in part_aliases:
+            return ShieldMatchType.NORMALIZED_PART_NUMBER
+
+    part_tokens = _normalize_text_tokens(f"{part.name} {inv.original_name}")
+    if req_tokens and part_tokens:
+        overlap = req_tokens & part_tokens
+        ratio = len(overlap) / max(1, len(req_tokens))
+        if ratio >= 0.75:
+            if norm_pn is None:
+                return ShieldMatchType.PART_NAME_MATCH
+            return ShieldMatchType.POTENTIAL_ALTERNATIVE
+
+    # Potential alternative: same category as an exact/normalized target part or >= 2 meaningful token overlap
+    for target in exact_target_parts:
+        if target.id != part.id and target.category == part.category:
+            return ShieldMatchType.POTENTIAL_ALTERNATIVE
+
+    if req_tokens and part_tokens and len(req_tokens & part_tokens) >= 2:
+        return ShieldMatchType.POTENTIAL_ALTERNATIVE
+
+    return None
+
+
+def create_shield_request(
+    db: Session,
+    payload: ShieldRequestCreate,
+    current_user: User,
+) -> ShieldRequest:
+    """Create a private Shield request and run anonymous internal inventory matching."""
+    buyer_org = db.execute(
+        select(Organization).where(Organization.id == current_user.organization_id)
+    ).scalar_one_or_none()
+    if buyer_org is None:
+        raise not_found("ORGANIZATION_NOT_FOUND", "Caller organization not found.")
+    if buyer_org.verification_status != VerificationStatus.VERIFIED:
+        raise AppException(
+            status.HTTP_403_FORBIDDEN,
+            "ORG_NOT_VERIFIED",
+            "Only verified organizations can submit Shield discovery requests.",
+        )
+
+    raw_pn = payload.part_number.strip() if payload.part_number and payload.part_number.strip() else None
+    norm_pn = normalize_part_number(raw_pn) if raw_pn else None
+    req_tokens = _normalize_text_tokens(payload.part_name)
+
+    req = ShieldRequest(
+        id=uuid4(),
+        buyer_org_id=current_user.organization_id,
+        created_by_user_id=current_user.id,
+        requested_part_number=raw_pn,
+        normalized_part_number=norm_pn,
+        part_name=payload.part_name.strip(),
+        requested_quantity=payload.requested_quantity,
+        urgency=payload.urgency,
+        notes=payload.notes.strip() if payload.notes and payload.notes.strip() else None,
+        status=ShieldRequestStatus.OPEN,
+    )
+    db.add(req)
+    db.flush()
+
+    # Load verified external inventory internally (never exposed directly to caller)
+    inv_stmt = (
+        select(Inventory)
+        .join(Organization, Inventory.organization_id == Organization.id)
+        .options(joinedload(Inventory.part), joinedload(Inventory.organization))
+        .where(
+            Inventory.organization_id != current_user.organization_id,
+            Inventory.verification_status == InventoryVerificationStatus.VERIFIED,
+            Organization.verification_status == VerificationStatus.VERIFIED,
+            Organization.is_discoverable.is_(True),
+        )
+    )
+    candidates = list(db.execute(inv_stmt).unique().scalars().all())
+
+    # Preload aliases for candidate parts
+    part_ids = {c.part_id for c in candidates}
+    alias_norm_map: Dict[UUID, Set[str]] = {}
+    if part_ids:
+        aliases = db.execute(select(PartAlias).where(PartAlias.part_id.in_(part_ids))).scalars().all()
+        for al in aliases:
+            norm_al = normalize_part_number(al.alias_part_number)
+            if norm_al:
+                alias_norm_map.setdefault(al.part_id, set()).add(norm_al)
+
+    # Identify target parts if part_number matches a canonical part for alternative classification
+    exact_target_parts: List[Part] = []
+    if norm_pn:
+        all_parts = {c.part for c in candidates if c.part is not None}
+        for p in all_parts:
+            if normalize_part_number(p.canonical_part_number) == norm_pn or norm_pn in alias_norm_map.get(p.id, set()):
+                exact_target_parts.append(p)
+
+    tier_order = {
+        ShieldMatchType.EXACT_PART_NUMBER: 0,
+        ShieldMatchType.NORMALIZED_PART_NUMBER: 1,
+        ShieldMatchType.PART_NAME_MATCH: 2,
+        ShieldMatchType.POTENTIAL_ALTERNATIVE: 3,
+    }
+
+    scored_matches: List[Tuple[int, int, ShieldMatch]] = []
+    for idx, inv in enumerate(candidates, start=1):
+        free_qty = inv.free_quantity
+        if free_qty <= 0:
+            continue
+
+        match_type = _classify_inventory_match(
+            inv=inv,
+            part=inv.part,
+            raw_pn=raw_pn,
+            norm_pn=norm_pn,
+            req_tokens=req_tokens,
+            alias_norm_map=alias_norm_map,
+            exact_target_parts=exact_target_parts,
+        )
+        if match_type is None:
+            continue
+
+        band = (
+            ShieldAvailabilityBand.SUFFICIENT
+            if free_qty >= payload.requested_quantity
+            else ShieldAvailabilityBand.PARTIAL
+        )
+        band_rank = 0 if band == ShieldAvailabilityBand.SUFFICIENT else 1
+
+        match_row = ShieldMatch(
+            id=uuid4(),
+            shield_request_id=req.id,
+            supplier_org_id=inv.organization_id,
+            inventory_id=inv.id,
+            part_id=inv.part_id,
+            match_type=match_type,
+            availability_band=band,
+            condition=inv.condition,
+            region_label=format_coarse_region(inv.organization),
+            anonymous_label=f"Verified Partner #{len(scored_matches) + 1:02d}",
+            introduction_status=ShieldIntroductionStatus.DISCOVERED,
+            buyer_consent=ShieldConsentStatus.PENDING,
+            supplier_consent=ShieldConsentStatus.PENDING,
+        )
+        scored_matches.append((tier_order[match_type], band_rank, match_row))
+
+    scored_matches.sort(key=lambda item: (item[0], item[1]))
+    for idx, (_, _, match_row) in enumerate(scored_matches, start=1):
+        match_row.anonymous_label = f"Verified Partner #{idx:02d}"
+        db.add(match_row)
+
+    db.commit()
+    return get_buyer_request(db, req.id, current_user)

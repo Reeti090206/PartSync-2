@@ -361,3 +361,59 @@ def test_phase2_shield_responses_hide_identity_stock_and_location(shield_env: di
     assert str(factory_a.id) not in sup_json
     assert sup_view.mutual_approval is False
     assert sup_view.revealed_contact is None
+
+
+def test_phase3_anonymous_matching_exact_normalized_partial_and_none(shield_env: dict[str, object]) -> None:
+    client = cast(TestClient, shield_env["client"])
+    headers_a = cast(dict[str, str], shield_env["headers_a"])
+
+    # 1. Exact part number + potential alternative (qty=8: 6205-2RS has 10 free -> SUFFICIENT, 6205-ZZ has 5 free -> PARTIAL)
+    res_exact = client.post(
+        "/api/v1/shield/requests",
+        json={
+            "part_number": "6205-2RS",
+            "part_name": "Deep Groove Ball Bearing 6205-2RS",
+            "requested_quantity": 8,
+            "urgency": "HIGH",
+        },
+        headers=headers_a,
+    )
+    assert res_exact.status_code == 201
+    assert "Beta Rival Manufacturing" not in res_exact.text
+    assert "Rack B7-Secret" not in res_exact.text
+    data_exact = res_exact.json()
+    assert len(data_exact["matches"]) == 2
+    assert data_exact["matches"][0]["match_type"] == "EXACT_PART_NUMBER"
+    assert data_exact["matches"][0]["availability_band"] == "SUFFICIENT"
+    assert data_exact["matches"][1]["match_type"] == "POTENTIAL_ALTERNATIVE"
+    assert data_exact["matches"][1]["availability_band"] == "PARTIAL"
+
+    # 2. Normalized part number ("6205 2rs" -> "6205-2RS")
+    res_norm = client.post(
+        "/api/v1/shield/requests",
+        json={
+            "part_number": "6205 2rs",
+            "part_name": "Ball Bearing",
+            "requested_quantity": 4,
+        },
+        headers=headers_a,
+    )
+    assert res_norm.status_code == 201
+    data_norm = res_norm.json()
+    assert data_norm["normalized_part_number"] == "6205-2RS"
+    assert data_norm["matches"][0]["match_type"] == "NORMALIZED_PART_NUMBER"
+    assert data_norm["matches"][0]["availability_band"] == "SUFFICIENT"
+
+    # 3. No matching part
+    res_none = client.post(
+        "/api/v1/shield/requests",
+        json={
+            "part_number": "XYZ-UNKNOWN-9999",
+            "part_name": "Quantum Flux Capacitor",
+            "requested_quantity": 2,
+        },
+        headers=headers_a,
+    )
+    assert res_none.status_code == 201
+    assert res_none.json()["matches"] == []
+
