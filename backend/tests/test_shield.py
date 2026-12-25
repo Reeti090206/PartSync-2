@@ -1,0 +1,363 @@
+from collections.abc import Generator
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import cast
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from geoalchemy2 import Geography
+from sqlalchemy import create_engine, event
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID as PG_UUID
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.security import create_access_token
+from app.db.enums import (
+    InventoryVerificationStatus,
+    OrgType,
+    PartCondition,
+    ShieldAvailabilityBand,
+    ShieldConsentStatus,
+    ShieldIntroductionStatus,
+    ShieldMatchType,
+    UserRole,
+    VerificationStatus,
+)
+from app.db.models import Base
+from app.db.session import get_db
+from app.main import app
+from app.modules.auth.models import User
+from app.modules.inventory.models import Inventory
+from app.modules.normalization.models import Part, PartAlias
+from app.modules.organizations.models import Organization
+from app.modules.procurement.models import Notification
+from app.modules.shield.models import ShieldMatch, ShieldRequest
+from app.modules.shield.service import build_supplier_request_response
+
+
+@compiles(PG_UUID, "sqlite")
+def _compile_uuid_sqlite(_type: PG_UUID, _compiler: object, **_kw: object) -> str:
+    return "CHAR(36)"
+
+
+@compiles(Geography, "sqlite")
+def _compile_geography_sqlite(_type: Geography, _compiler: object, **_kw: object) -> str:
+    return "TEXT"
+
+
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(_type: JSONB, _compiler: object, **_kw: object) -> str:
+    return "TEXT"
+
+
+@compiles(TSVECTOR, "sqlite")
+def _compile_tsvector_sqlite(_type: TSVECTOR, _compiler: object, **_kw: object) -> str:
+    return "TEXT"
+
+
+def _prepare_sqlite_tables() -> None:
+    for table in Base.metadata.tables.values():
+        for col in table.columns:
+            if col.server_default is not None:
+                text_val = str(getattr(col.server_default, "arg", ""))
+                if any(tok in text_val for tok in ("gen_random_uuid", "now()", "{}", "[]")):
+                    col.server_default = None
+            if col.computed is not None:
+                col.computed = None
+        for idx in list(table.indexes):
+            if idx.name in {
+                "idx_orgs_location",
+                "idx_parts_search_vector",
+                "idx_parts_name_trgm",
+                "idx_parts_pn_trgm",
+                "idx_parts_specs",
+                "idx_part_aliases_pn_trgm",
+                "idx_part_aliases_desc_trgm",
+                "idx_inventory_available_stock",
+            }:
+                table.indexes.discard(idx)
+
+
+@pytest.fixture()
+def shield_env() -> Generator[dict[str, object], None, None]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _register_geo_funcs(dbapi_conn: object, _conn_record: object) -> None:
+        dbapi_conn.create_function("AsBinary", 1, lambda x: x)  # type: ignore[attr-defined]
+        dbapi_conn.create_function("ST_GeogFromText", 1, lambda x: x)  # type: ignore[attr-defined]
+        dbapi_conn.create_function("ST_AsEWKB", 1, lambda x: x)  # type: ignore[attr-defined]
+
+    for model in (
+        Organization,
+        User,
+        Part,
+        PartAlias,
+        Inventory,
+        Notification,
+        ShieldRequest,
+        ShieldMatch,
+    ):
+        @event.listens_for(model, "before_insert")
+        def _set_ts(_mapper: object, _conn: object, target: object) -> None:
+            now = datetime.now(timezone.utc)
+            if hasattr(target, "created_at") and getattr(target, "created_at") is None:
+                setattr(target, "created_at", now)
+            if hasattr(target, "updated_at") and getattr(target, "updated_at") is None:
+                setattr(target, "updated_at", now)
+
+    _prepare_sqlite_tables()
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    db: Session = TestingSessionLocal()
+
+    def _override_get_db() -> Generator[Session, None, None]:
+        try:
+            yield db
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = _override_get_db
+
+    factory_a = Organization(
+        id=uuid4(),
+        name="Alpha Precision Works",
+        org_type=OrgType.FACTORY,
+        verification_status=VerificationStatus.VERIFIED,
+        address="Plot A-14, MIHAN SEZ",
+        city="Nagpur",
+        state="Maharashtra",
+        country="India",
+        latitude=21.057,
+        longitude=79.048,
+        location="POINT(79.048 21.057)",
+        contact_email="buyer@alpha-secret.example.com",
+        contact_phone="+91-9000011111",
+    )
+    factory_b = Organization(
+        id=uuid4(),
+        name="Beta Rival Manufacturing",
+        org_type=OrgType.FACTORY,
+        verification_status=VerificationStatus.VERIFIED,
+        address="Plot B-99, Hingna MIDC",
+        city="Nagpur",
+        state="Maharashtra",
+        country="India",
+        latitude=21.112,
+        longitude=78.981,
+        location="POINT(78.981 21.112)",
+        contact_email="ops@beta-rival.example.com",
+        contact_phone="+91-9000022222",
+    )
+    db.add_all([factory_a, factory_b])
+    db.flush()
+
+    user_a = User(
+        id=uuid4(),
+        organization_id=factory_a.id,
+        email="buyer@alpha-secret.example.com",
+        password_hash="x",
+        full_name="Alpha Buyer",
+        role=UserRole.ORG_ADMIN,
+        is_active=True,
+    )
+    user_b = User(
+        id=uuid4(),
+        organization_id=factory_b.id,
+        email="ops@beta-rival.example.com",
+        password_hash="x",
+        full_name="Beta Ops",
+        role=UserRole.ORG_ADMIN,
+        is_active=True,
+    )
+    db.add_all([user_a, user_b])
+
+    part_exact = Part(
+        id=uuid4(),
+        canonical_part_number="6205-2RS",
+        name="Deep Groove Ball Bearing 6205-2RS",
+        category="Bearings",
+        manufacturer="SKF",
+        description="25x52x15mm sealed ball bearing",
+        specs={"bore_mm": 25, "od_mm": 52, "width_mm": 15},
+    )
+    part_alt = Part(
+        id=uuid4(),
+        canonical_part_number="6205-ZZ",
+        name="Deep Groove Ball Bearing 6205-ZZ",
+        category="Bearings",
+        manufacturer="SKF",
+        description="25x52x15mm shielded ball bearing",
+        specs={"bore_mm": 25, "od_mm": 52, "width_mm": 15},
+    )
+    db.add_all([part_exact, part_alt])
+    db.flush()
+
+    inv_b_exact = Inventory(
+        id=uuid4(),
+        organization_id=factory_b.id,
+        part_id=part_exact.id,
+        original_part_number="6205-2RS",
+        original_name="SKF Bearing 6205-2RS",
+        condition=PartCondition.NEW,
+        available_quantity=12,
+        reserved_quantity=2,
+        unit_price=Decimal("450.00"),
+        currency="INR",
+        warehouse_location="Rack B7-Secret",
+        verification_status=InventoryVerificationStatus.VERIFIED,
+        last_verified_at=datetime.now(timezone.utc),
+    )
+    inv_b_alt = Inventory(
+        id=uuid4(),
+        organization_id=factory_b.id,
+        part_id=part_alt.id,
+        original_part_number="6205-ZZ",
+        original_name="SKF Bearing 6205-ZZ",
+        condition=PartCondition.NEW,
+        available_quantity=5,
+        reserved_quantity=0,
+        unit_price=Decimal("420.00"),
+        currency="INR",
+        warehouse_location="Rack B8-Secret",
+        verification_status=InventoryVerificationStatus.VERIFIED,
+        last_verified_at=datetime.now(timezone.utc),
+    )
+    db.add_all([inv_b_exact, inv_b_alt])
+    db.commit()
+
+    token_a = create_access_token(
+        user_id=user_a.id,
+        organization_id=factory_a.id,
+        role=user_a.role.value,
+    )
+    token_b = create_access_token(
+        user_id=user_b.id,
+        organization_id=factory_b.id,
+        role=user_b.role.value,
+    )
+
+    try:
+        yield {
+            "client": TestClient(app),
+            "db": db,
+            "factory_a": factory_a,
+            "factory_b": factory_b,
+            "user_a": user_a,
+            "user_b": user_b,
+            "part_exact": part_exact,
+            "part_alt": part_alt,
+            "inv_b_exact": inv_b_exact,
+            "inv_b_alt": inv_b_alt,
+            "headers_a": {"Authorization": f"Bearer {token_a}"},
+            "headers_b": {"Authorization": f"Bearer {token_b}"},
+        }
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_phase2_factory_a_cannot_access_factory_b_private_inventory(shield_env: dict[str, object]) -> None:
+    client = cast(TestClient, shield_env["client"])
+    inv_b = cast(Inventory, shield_env["inv_b_exact"])
+    headers_a = cast(dict[str, str], shield_env["headers_a"])
+
+    # Factory A's own inventory list must not include Factory B's items
+    res_list = client.get("/api/v1/inventory", headers=headers_a)
+    assert res_list.status_code == 200
+    assert res_list.json()["total"] == 0
+
+    # Factory A cannot read, update, or delete Factory B's inventory item
+    assert client.get(f"/api/v1/inventory/{inv_b.id}", headers=headers_a).status_code == 403
+    assert (
+        client.patch(
+            f"/api/v1/inventory/{inv_b.id}",
+            json={"available_quantity": 99},
+            headers=headers_a,
+        ).status_code
+        == 403
+    )
+    assert client.delete(f"/api/v1/inventory/{inv_b.id}", headers=headers_a).status_code == 403
+
+
+def test_phase2_shield_responses_hide_identity_stock_and_location(shield_env: dict[str, object]) -> None:
+    client = cast(TestClient, shield_env["client"])
+    db = cast(Session, shield_env["db"])
+    factory_a = cast(Organization, shield_env["factory_a"])
+    factory_b = cast(Organization, shield_env["factory_b"])
+    user_a = cast(User, shield_env["user_a"])
+    part_exact = cast(Part, shield_env["part_exact"])
+    inv_b = cast(Inventory, shield_env["inv_b_exact"])
+    headers_a = cast(dict[str, str], shield_env["headers_a"])
+    headers_b = cast(dict[str, str], shield_env["headers_b"])
+
+    req = ShieldRequest(
+        id=uuid4(),
+        buyer_org_id=factory_a.id,
+        created_by_user_id=user_a.id,
+        requested_part_number="6205-2RS",
+        normalized_part_number="6205-2RS",
+        part_name="Deep Groove Ball Bearing 6205-2RS",
+        requested_quantity=4,
+    )
+    db.add(req)
+    db.flush()
+
+    match = ShieldMatch(
+        id=uuid4(),
+        shield_request_id=req.id,
+        supplier_org_id=factory_b.id,
+        inventory_id=inv_b.id,
+        part_id=part_exact.id,
+        match_type=ShieldMatchType.EXACT_PART_NUMBER,
+        availability_band=ShieldAvailabilityBand.SUFFICIENT,
+        condition=PartCondition.NEW,
+        region_label="Nagpur, Maharashtra",
+        anonymous_label="Verified Partner #B1",
+        introduction_status=ShieldIntroductionStatus.DISCOVERED,
+        buyer_consent=ShieldConsentStatus.PENDING,
+        supplier_consent=ShieldConsentStatus.PENDING,
+    )
+    db.add(match)
+    db.commit()
+
+    # Factory B cannot access Factory A's Shield request directly
+    assert client.get(f"/api/v1/shield/requests/{req.id}", headers=headers_b).status_code == 403
+
+    # Factory A sees restricted buyer-facing response with zero sensitive leaks
+    res = client.get(f"/api/v1/shield/requests/{req.id}", headers=headers_a)
+    assert res.status_code == 200
+    body_text = res.text
+    assert "Beta Rival Manufacturing" not in body_text
+    assert "Plot B-99" not in body_text
+    assert "Rack B7-Secret" not in body_text
+    assert "ops@beta-rival.example.com" not in body_text
+    assert str(factory_b.id) not in body_text
+    assert str(inv_b.id) not in body_text
+
+    data = res.json()
+    m = data["matches"][0]
+    assert m["availability_band"] == "SUFFICIENT"
+    assert m["region_label"] == "Nagpur, Maharashtra"
+    assert m["mutual_approval"] is False
+    assert m["revealed_contact"] is None
+    assert "available_quantity" not in m
+    assert "free_quantity" not in m
+    assert "unit_price" not in m
+
+    # Supplier-facing serializer also hides Factory A's identity before mutual approval
+    sup_view = build_supplier_request_response(match)
+    sup_json = sup_view.model_dump_json()
+    assert "Alpha Precision Works" not in sup_json
+    assert "Plot A-14" not in sup_json
+    assert "buyer@alpha-secret.example.com" not in sup_json
+    assert str(factory_a.id) not in sup_json
+    assert sup_view.mutual_approval is False
+    assert sup_view.revealed_contact is None

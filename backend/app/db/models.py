@@ -31,6 +31,7 @@ from app.modules.procurement_network.models import (
     RFQ,
     RFQTarget,
 )
+from app.modules.shield.models import ShieldMatch, ShieldRequest
 
 __all__ = [
     "Base",
@@ -61,4 +62,6 @@ __all__ = [
     "DeliveryConfirmation",
     "DeliveryException",
     "InventoryFulfilmentMovement",
+    "ShieldRequest",
+    "ShieldMatch",
 ]
